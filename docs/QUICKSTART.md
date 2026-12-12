@@ -51,8 +51,15 @@ QEMU. Register it once, or `make llama-all` fails with `exec format error`:
 docker run --privileged --rm tonistiigi/binfmt --install arm64
 ```
 
-**macOS:** `brew install go android-platform-tools` and Docker Desktop
-(or colima); nothing else.
+**macOS:** `brew install go android-platform-tools` and Docker Desktop;
+nothing else. With colima instead of Docker Desktop, the Docker CLI also
+needs the buildx and compose plugins:
+
+```sh
+brew install colima docker docker-buildx docker-compose
+# tell the Docker CLI where Homebrew put the plugins, in ~/.docker/config.json:
+#   "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
+```
 
 **Check:** `go version` shows 1.25 or newer, `adb version` and
 `docker buildx version` work.
@@ -61,7 +68,7 @@ docker run --privileged --rm tonistiigi/binfmt --install arm64
 
 ```sh
 git clone https://github.com/dzaczek/phoneborg && cd phoneborg
-make all                                         # tests + bin/controller, bin/pcprov, bin/pbctl, the phone agent
+make agent pcprov controller pbctl               # bin/controller, bin/pcprov, bin/pbctl, the phone agent (seconds)
 make llama-all                                   # llama.cpp for phones, 3 CPU variants (Docker, ~10–20 min; ~1 h under QEMU)
 make models/qwen2.5-0.5b-instruct-q4_k_m.gguf   # small bootstrap model (~0.5 GB)
 ```
@@ -102,7 +109,8 @@ export PHONEBORG_ADMIN_TOKEN=$(cat ~/.config/phoneborg/admin-token)
 ## 4. Provision the phone
 
 ```sh
-bin/pcprov watch -model models/qwen2.5-0.5b-instruct-q4_k_m.gguf -agent-args "-ctx-size 16384"
+bin/pcprov watch -model models/qwen2.5-0.5b-instruct-q4_k_m.gguf -agent-args "-ctx-size 16384" \
+  -admin-token-file ~/.config/phoneborg/admin-token
 ```
 
 `watch` installs the agent, llama.cpp and the model on every phone that
@@ -131,7 +139,8 @@ replace steps 2 and 4; steps 0, 1 and 3 are the same as for a phone:
 3. Run `watch` with `-scan`, giving the box's IP or its subnet:
 
 ```sh
-bin/pcprov watch -model models/qwen2.5-0.5b-instruct-q4_k_m.gguf -agent-args "-ctx-size 16384" -scan 192.168.1.50
+bin/pcprov watch -model models/qwen2.5-0.5b-instruct-q4_k_m.gguf -agent-args "-ctx-size 16384" -scan 192.168.1.50 \
+  -admin-token-file ~/.config/phoneborg/admin-token
 ```
 
 4. On the TV, accept **Allow network debugging?** with the remote. Within

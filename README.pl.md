@@ -285,8 +285,8 @@ Wszystko, co robi panel WWW, `pbctl` robi z konsoli. Skonfiguruj go raz
 na hoście:
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -335,7 +335,7 @@ Wszystkie poniższe dokumenty są po angielsku.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | jak to działa: komponenty, routing, rozmieszczanie modeli, porty, bezpieczeństwo |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | wszystkie pomiary, z konfiguracją i metodyką |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | przystawki Android TV: wykrywanie w sieci, porady zakupowe, pomiary Shielda |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | rejestr decyzji architektonicznych (ADR-001..035) |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | rejestr decyzji architektonicznych (ADR-001..038) |
 
 <a id="repository-layout"></a>
 

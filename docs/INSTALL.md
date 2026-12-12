@@ -90,7 +90,7 @@ sudo.
 ```sh
 git clone https://github.com/dzaczek/phoneborg /srv/phoneborg/app
 cd /srv/phoneborg/app
-make all          # runs the tests, then builds bin/controller, bin/pcprov, bin/pbctl and the phone agent
+make agent pcprov controller pbctl   # bin/controller, bin/pcprov, bin/pbctl and the phone agent (make all also runs the tests)
 ```
 
 **Check:** `ls bin/` shows `controller`, `pcprov`, `pbctl` and

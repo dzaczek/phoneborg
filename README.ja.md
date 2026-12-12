@@ -283,8 +283,8 @@ Web パネルでできることは、すべて `pbctl` でコンソールから�
 設定します：
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -333,7 +333,7 @@ pbctl drain pixel                             # maintenance: finish, take nothin
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 仕組み：コンポーネント、ルーティング、配置、ポート、セキュリティ |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | すべての測定値と、その構成・方法 |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | Android TV ボックス：ネットワーク検出、購入のアドバイス、Shield の測定値 |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | アーキテクチャ決定記録（ADR-001..035） |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | アーキテクチャ決定記録（ADR-001..038） |
 
 <a id="repository-layout"></a>
 

@@ -72,6 +72,9 @@ func main() {
 		if len(keys.List()) == 0 {
 			log.Warn("API keys file has no keys; every gateway request is rejected until one is created", "file", *keysFile)
 		}
+	} else if *gatewayAccess == gateway.AccessLocal {
+		// The default for a first install: not a problem, just how it works.
+		log.Info("no -api-keys-file: only trusted peers (localhost and -trusted-cidrs) can use the gateway")
 	} else {
 		log.Warn("API authentication disabled; set -api-keys-file outside development")
 	}

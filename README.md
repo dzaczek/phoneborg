@@ -263,8 +263,8 @@ Everything the web panel does, `pbctl` does from the console. Set it up once
 on the host:
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -309,7 +309,7 @@ The drones do not need to be asked twice.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how it works: components, routing, placement, ports, security |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | every measurement, with setup and method |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | Android TV boxes: network discovery, buying advice, Shield measurements |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | architecture decision records (ADR-001..035) |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | architecture decision records (ADR-001..038) |
 
 ## Repository layout
 

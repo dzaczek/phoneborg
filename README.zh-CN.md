@@ -273,8 +273,8 @@ make e2e                                      # provisioning, serving, failover,
 Web 面板能做的一切，`pbctl` 都能在控制台中完成。在主机上设置一次即可：
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -323,7 +323,7 @@ pbctl drain pixel                             # maintenance: finish, take nothin
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 工作原理：组件、路由、放置、端口、安全 |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | 所有测量结果，附测试环境和方法 |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | Android 电视盒子：网络发现、选购建议、Shield 测量结果 |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | 架构决策记录（ADR-001..035） |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 架构决策记录（ADR-001..038） |
 
 <a id="repository-layout"></a>
 
