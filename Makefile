@@ -8,7 +8,9 @@ STATICCHECK_VERSION ?= v0.7.0
 # so a newer local Go (whose stdlib export data it cannot read) still works.
 GO_MOD_VERSION := $(shell awk '/^go /{print $$2}' go.mod)
 
-all: test agent pcprov controller pbctl
+# Build first, then test: a failing test still fails make, but the binaries
+# are there.
+all: agent pcprov controller pbctl test
 
 test:
 	go vet ./...
@@ -125,7 +127,7 @@ clean:
 
 help:
 	@echo "Targets:"
-	@echo "  all          build test, agent, pcprov, controller, pbctl"
+	@echo "  all          build agent, pcprov, controller, pbctl, then test"
 	@echo "  test         go vet and go test ./..."
 	@echo "  agent        cross-compile node-agent for Android arm64"
 	@echo "  pcprov       build the pcprov provisioner CLI"
@@ -137,6 +139,9 @@ help:
 	@echo "  llama        build one llama.cpp variant (see ARM_ARCH/LLAMA_TAG)"
 	@echo "  llama-all    build all llama.cpp ARM variants"
 	@echo "  llama-head   build the Big Brain head (llama-server with RPC) for this host"
+	@echo "  llama-snapdragon  optional GPU/NPU build for Snapdragon phones (ADR-038; x86_64 Docker)"
+	@echo "  prima-all    build the prima.cpp phone workers (Big Brain backend=prima)"
+	@echo "  prima-head   build the prima.cpp head for this host"
 	@echo "  llm-smoke    download the smoke-test model and run tests/e2e/llm_smoke.sh"
 	@echo "  fmt          format Go source with gofmt"
 	@echo "  lint         gofmt check, go vet, and staticcheck"

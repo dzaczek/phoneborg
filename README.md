@@ -2,7 +2,7 @@
   <img src="assets/diagrams/wordmark.png" alt="PhoneBorg banner: 'Resistance is futile. Your Android will be assimilated.' Four phones with the collective's grid on their screens and a fifth still being assimilated hang on a USB bus into a cube labelled the collective: host, one endpoint. A TV box joins the cube over a dashed 'network adb' line, and a faint kitchen appliance in the far corner is marked 'scanning…'" width="820">
 </p>
 
-<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a></p>
+<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.pl.md">Polski</a></p>
 
 <p align="center">
   <a href="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml"><img src="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -263,8 +263,8 @@ Everything the web panel does, `pbctl` does from the console. Set it up once
 on the host:
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -309,7 +309,7 @@ The drones do not need to be asked twice.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how it works: components, routing, placement, ports, security |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | every measurement, with setup and method |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | Android TV boxes: network discovery, buying advice, Shield measurements |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | architecture decision records (ADR-001..035) |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | architecture decision records (ADR-001..038) |
 
 ## Repository layout
 

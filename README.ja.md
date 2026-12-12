@@ -2,7 +2,7 @@
   <img src="assets/diagrams/wordmark.png" alt="PhoneBorg のバナー：「抵抗は無意味だ。お前の Android は同化される。」集合体のグリッドを画面に映した 4 台のスマートフォンと、同化中の 5 台目が USB バスにぶら下がり、「the collective: host, one endpoint」と書かれたキューブにつながっている。TV ボックスは破線の「network adb」の線でキューブに加わり、奥の隅にうっすら見えるキッチン家電には「scanning…」の印が付いている" width="820">
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>日本語</b></p>
+<p align="center"><a href="README.md">English</a> · <b>日本語</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.pl.md">Polski</a></p>
 
 <p align="center">
   <a href="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml"><img src="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -283,8 +283,8 @@ Web パネルでできることは、すべて `pbctl` でコンソールから�
 設定します：
 
 ```sh
-export PATH=$PATH:/srv/phoneborg/app/bin
-export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)
+export PATH=$PATH:/srv/phoneborg/app/bin                        # deploy/install.sh; from a checkout: $PWD/bin
+export PHONEBORG_ADMIN_TOKEN=$(cat /srv/phoneborg/admin-token)  # QUICKSTART: ~/.config/phoneborg/admin-token
 ```
 
 ```sh
@@ -333,7 +333,7 @@ pbctl drain pixel                             # maintenance: finish, take nothin
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 仕組み：コンポーネント、ルーティング、配置、ポート、セキュリティ |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | すべての測定値と、その構成・方法 |
 | [docs/TVBOXES.md](docs/TVBOXES.md) | Android TV ボックス：ネットワーク検出、購入のアドバイス、Shield の測定値 |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | アーキテクチャ決定記録（ADR-001..035） |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | アーキテクチャ決定記録（ADR-001..038） |
 
 <a id="repository-layout"></a>
 

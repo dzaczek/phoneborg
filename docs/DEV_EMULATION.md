@@ -16,10 +16,29 @@ used as with USB phones.
 ## One-time host setup (macOS, Apple Silicon)
 
 ```sh
-brew install colima docker docker-compose
+brew install colima docker docker-buildx docker-compose
+# in ~/.docker/config.json, so the Docker CLI finds the plugins:
+#   "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
 colima start --cpu 6 --memory 8 --disk 40   # bigger phones need more --memory
 sh deploy/colima-binder.sh                   # binder driver for redroid; re-run after VM restart
 ```
+
+## One-time host setup (Linux, arm64 or x86-64)
+
+Docker with the compose and buildx plugins, and the binder driver in the
+host kernel (redroid needs it). `deploy/colima-binder.sh` loads it when
+colima is not installed; on Debian/Ubuntu it installs
+`linux-modules-extra-$(uname -r)` if the module is missing (other
+distributions: install their binder module first):
+
+```sh
+sudo apt install -y docker.io docker-compose docker-buildx adb   # Ubuntu: docker-compose-v2
+sh deploy/colima-binder.sh
+```
+
+On x86-64 the phones are arm64 containers: register QEMU once with
+`docker run --privileged --rm tonistiigi/binfmt --install arm64`; they then
+boot and run much slower than on an arm64 host.
 
 If pulls fail with `docker-credential-osxkeychain: executable file not found`,
 your `~/.docker/config.json` still references Docker Desktop: remove the
@@ -29,7 +48,7 @@ your `~/.docker/config.json` still references Docker Desktop: remove the
 
 ```sh
 make test                 # unit tests
-make e2e                  # full end-to-end run (≈1–2 min)
+make e2e                  # full end-to-end run (≈1–2 min; the first run also builds llama.cpp and downloads a 0.5 GB model)
 ```
 
 Manual:
