@@ -737,9 +737,19 @@ phones; compare within a row.
 | MI 8 | SDM845 / Adreno 630 / v65 | same | – | – |
 | Pixel 8 Pro | Tensor G3 / Mali-G715 / – | no devices (llama.cpp OpenCL supports Adreno and Intel only) | – | – |
 
-Conclusions: in this cluster only the 8 Gen 1 can use the GPU, and with a
-1B Q4_0 model it is about as fast as its CPU (+7% generation, same prompt
-speed): generation is bound by memory bandwidth, which the GPU shares. The
+The same OnePlus serving its production model, qwen3-8b Q4_K_M (`-t 7 -c
+8192`), switched with `pbctl accel b82175b7 gpu`; numbers are the agent's
+self-test (92-token prompt, 32 tokens):
+
+| qwen3-8b Q4_K_M on the 8 Gen 1 | prompt tok/s | gen tok/s |
+|---|---|---|
+| CPU (musl, armv8.2-a+dotprod+fp16) | 8.50 | 3.41 |
+| GPU (`llama.cpp/snapdragon+gpu`) | 23.16 | 4.78 |
+
+Conclusions: in this cluster only the 8 Gen 1 can use the GPU. With a small
+1B model it is about as fast as its CPU (+7% generation); with the 8B model
+it is clearly faster: 2.7x prompt processing and +40% generation, as the
+CPU's compute, not only memory bandwidth, limits the larger model. The
 Adreno 6xx phones' vendor OpenCL is too old for llama.cpp's OpenCL backend,
 so the agent offers them "CPU only". The NPU needs Hexagon v73+ (8 Gen 2
 and newer); none of these phones has it, so the NPU path is untested here.

@@ -2330,7 +2330,8 @@ cluster has a Snapdragon 8 Gen 2 or newer (the newest is an 8 Gen 1, Hexagon
 v69). The GPU needs an OpenCL 3.0 driver: on the Adreno 6xx phones the build
 does not start (missing `clCreateBufferWithProperties`), so they report no
 modes. On the 8 Gen 1 the GPU is about as fast as the CPU for a 1B Q4_0
-model (docs/BENCHMARKS.md#gpu-and-npu-snapdragon-build). A self-test that is slower than the CPU does not trigger the fallback;
+model, and 2.7x (prompt) / 1.4x (generation) faster for qwen3-8b Q4_K_M
+(docs/BENCHMARKS.md#gpu-and-npu-snapdragon-build). A self-test that is slower than the CPU does not trigger the fallback;
 the operator compares tok/s in the panel. Big Brain (RPC, prima) members
 always use the CPU build.
 
