@@ -1,4 +1,4 @@
-.PHONY: all test agent pcprov controller pbctl cluster-up cluster-down e2e llama llama-all llama-head prima prima-all prima-head llm-smoke fmt lint clean help
+.PHONY: all test agent pcprov controller pbctl cluster-up cluster-down e2e llama llama-all llama-head llama-snapdragon prima prima-all prima-head llm-smoke fmt lint clean help
 
 VERSION ?= $(shell date +%Y%m%d%H%M)
 
@@ -57,6 +57,14 @@ llama-all:
 	$(MAKE) llama ARM_ARCH=armv8.2-a+dotprod+fp16
 	$(MAKE) llama ARM_ARCH=armv8.2-a+fp16
 	$(MAKE) llama ARM_ARCH=armv8-a
+
+# Opt-in GPU/NPU build (ADR-038): llama-server plus lib/ with the OpenCL
+# (Adreno) and Hexagon (NPU) backends, built with Qualcomm's NDK toolchain
+# image. pcprov pushes it next to the CPU build when bin/llama/snapdragon exists.
+llama-snapdragon:
+	docker run --rm --platform linux/amd64 -u $$(id -u):$$(id -g) -v $(CURDIR):/workspace -w /workspace \
+		ghcr.io/snapdragon-toolchain/arm64-android:v0.7 \
+		sh runtime/llama/build-snapdragon.sh $(LLAMA_TAG) bin/llama/snapdragon
 
 # Big Brain head (ADR-034): llama-server with RPC, built natively for the
 # controller host (needs cmake and a C++ compiler there). Same LLAMA_TAG as

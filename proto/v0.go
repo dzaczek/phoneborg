@@ -37,6 +37,11 @@ type Inventory struct {
 	SecurityPatch    string `json:"security_patch,omitempty"`    // ro.build.version.security_patch, YYYY-MM-DD
 	LineageVersion   string `json:"lineage_version,omitempty"`   // ro.lineage.version, set on LineageOS
 	Bootloader       string `json:"bootloader,omitempty"`        // "locked", "unlocked" or "" (unknown)
+
+	// Accel lists the GPU/NPU modes this node's Snapdragon llama-server
+	// supports ("gpu", "npu", "gpu+npu"), from its --list-devices (ADR-038).
+	// Empty = CPU only.
+	Accel []string `json:"accel,omitempty"`
 }
 
 // Benchmark is a self-reported capability score. Kind identifies the method so
@@ -108,6 +113,9 @@ type DesiredRuntime struct {
 	// (ADR-037); the model fields above are the file to download. A value,
 	// not a pointer, so DesiredRuntime stays comparable with ==.
 	Prima PrimaRank `json:"prima,omitzero"`
+	// Accel is the node's GPU/NPU mode (ADR-038): "gpu", "npu", "gpu+npu";
+	// "" or "cpu" = the CPU build. The agent falls back to CPU if it fails.
+	Accel string `json:"accel,omitempty"`
 }
 
 // ModePrima is DesiredRuntime.Mode for a Big Brain member of a prima.cpp
@@ -180,6 +188,9 @@ type RuntimeStatus struct {
 	// PrimaEpoch is the DesiredRuntime.Prima.Epoch the worker runs with,
 	// reported with State ModePrima once it listens (ADR-037).
 	PrimaEpoch int64 `json:"prima_epoch,omitempty"`
+	// AccelError says why the desired GPU/NPU mode is not running (the node
+	// fell back to CPU, ADR-038); "" = it runs, or none was asked for.
+	AccelError string `json:"accel_error,omitempty"`
 }
 
 type NodeState string

@@ -135,6 +135,8 @@ type RoutingState struct {
 	Aliases     map[string]string      `json:"aliases"`
 	Pools       []Pool                 `json:"pools"`
 	Performance map[string]models.Perf `json:"performance,omitempty"`
+	// Accel is each node's GPU/NPU mode by node id (ADR-038); absent = CPU.
+	Accel map[string]string `json:"accel,omitempty"`
 	// Router is the semantic router with its classes (ADR-033); nil = the
 	// defaults (off).
 	Router *RouterSettings `json:"router,omitempty"`
@@ -330,7 +332,7 @@ func (s *Server) saveRouting() error {
 	}
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	st := RoutingState{Aliases: s.reg.Aliases(), Pools: []Pool{}, Performance: s.perf.snapshot()}
+	st := RoutingState{Aliases: s.reg.Aliases(), Pools: []Pool{}, Performance: s.perf.snapshot(), Accel: s.reg.Accels()}
 	if s.routerStored.Load() {
 		router := routerSettings(s.gw.Router())
 		st.Router = &router

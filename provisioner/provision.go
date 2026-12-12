@@ -25,6 +25,7 @@ type Options struct {
 	PrimaDir       string // directory of prima.cpp variant subdirs with the same names (ADR-037); "" or a missing variant = no prima worker
 	Model          string // local .gguf to serve; empty = inventory/heartbeat only
 	ServePort      int    // on-device llama-server port
+	AccelDir       string // Snapdragon GPU/NPU build (llama-server + lib/, ADR-038); "" or missing = CPU only
 }
 
 type Provisioner struct {
@@ -192,6 +193,11 @@ func (p *Provisioner) pushRuntime(ctx context.Context, serial string) (string, e
 		}
 		rpcArg += " --prima-worker bin/prima-cli"
 	}
+	accelArg, err := p.pushAccel(ctx, serial)
+	if err != nil {
+		return "", err
+	}
+	rpcArg += accelArg
 	hostPort, err := p.ADB.Forward(ctx, serial, p.Opts.ServePort)
 	if err != nil {
 		return "", err
@@ -203,6 +209,38 @@ func (p *Provisioner) pushRuntime(ctx context.Context, serial string) (string, e
 	}
 	return fmt.Sprintf(" --llama-server bin/llama-server --model models/%s --serve-port %d --advertise-port %d%s%s",
 		filepath.Base(p.Opts.Model), p.Opts.ServePort, hostPort, variantArg, rpcArg), nil
+}
+
+// pushAccel installs the Snapdragon GPU/NPU build (ADR-038) under accel/ and
+// returns the node-agent flags for it. Phones without the vendor's OpenCL
+// or FastRPC library (e.g. Tegra, emulators) are skipped: the build cannot
+// load there. The agent finds out which modes really work.
+func (p *Provisioner) pushAccel(ctx context.Context, serial string) (string, error) {
+	bin := filepath.Join(p.Opts.AccelDir, "llama-server")
+	if p.Opts.AccelDir == "" || !fileExists(bin) {
+		return "", nil
+	}
+	out, _ := p.ADB.Shell(ctx, serial, "ls /vendor/lib64/libOpenCL.so /vendor/lib64/libcdsprpc.so 2>/dev/null; true")
+	if strings.TrimSpace(out) == "" {
+		p.Log.Info("no GPU/NPU vendor libraries, skipping the Snapdragon build", "serial", serial)
+		return "", nil
+	}
+	dir := RemoteDir + "/accel"
+	if _, err := p.ADB.Shell(ctx, serial, "rm -rf "+dir+" && mkdir -p "+dir); err != nil {
+		return "", err
+	}
+	slow := p.ADB
+	slow.Timeout = 10 * time.Minute
+	if err := slow.Push(ctx, serial, bin, dir+"/llama-server"); err != nil {
+		return "", err
+	}
+	if err := slow.Push(ctx, serial, filepath.Join(p.Opts.AccelDir, "lib"), dir+"/"); err != nil {
+		return "", err
+	}
+	if _, err := p.ADB.Shell(ctx, serial, "chmod 755 "+dir+"/llama-server"); err != nil {
+		return "", err
+	}
+	return " --accel-server accel/llama-server --accel-lib accel/lib", nil
 }
 
 func fileExists(path string) bool {

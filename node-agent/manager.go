@@ -6,6 +6,7 @@ package nodeagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -21,7 +22,7 @@ import (
 
 // loadTimeout bounds how long a newly started llama-server has to answer
 // /health before a switch is considered failed.
-const loadTimeout = 2 * time.Minute
+var loadTimeout = 2 * time.Minute // a var so tests can shorten it
 
 // Retry backoff for a switch to the same desired state that just failed:
 // starts at minBackoff, doubles up to maxBackoff. Without this, a controller
@@ -59,6 +60,11 @@ type ManagerConfig struct {
 	// cannot join such a pool) and the node id the controller knows it by.
 	PrimaWorkerBin string
 	NodeID         string
+
+	// GPU/NPU (ADR-038): the Snapdragon llama-server and its library
+	// directory ("" = this node runs the CPU build only).
+	AccelServerBin string
+	AccelLib       string
 }
 
 // Manager owns the currently active Runtime and switches it to a new model
@@ -82,6 +88,7 @@ type Manager struct {
 	progress  float64
 	lastErr   string
 	ramBytes  int64
+	accelErr  string // why the desired GPU/NPU mode is not running; "" = it is (or none asked)
 
 	// Retry backoff (see minBackoff/maxBackoff) for repeated failures of the
 	// same desired state, so the agent does not re-download, re-hash and
@@ -186,6 +193,7 @@ func (m *Manager) Status(ctx context.Context) *proto.RuntimeStatus {
 	rt := m.runtime
 	switching, subState, target, progress := m.switching, m.subState, m.target, m.progress
 	errMsg, ramBytes, residentBytes, rpc := m.lastErr, m.ramBytes, m.residentBytes, m.rpc
+	accelErr := m.accelErr
 	prima, primaEpoch := m.prima, int64(0)
 	if m.lastApplied != nil {
 		primaEpoch = m.lastApplied.Prima.Epoch
@@ -202,6 +210,7 @@ func (m *Manager) Status(ctx context.Context) *proto.RuntimeStatus {
 	st.ResidentBytes = residentBytes
 	st.BudgetBytes = m.budgetBytes()
 	st.Error = errMsg
+	st.AccelError = accelErr
 	if switching {
 		st.ModelID = target
 	}
@@ -470,18 +479,35 @@ func (m *Manager) load(ctx context.Context, dest string, d *proto.DesiredRuntime
 		<-prevDone
 	}
 
-	rt := NewRuntime(RuntimeConfig{
+	cfg := RuntimeConfig{
 		ServerBin: m.cfg.ServerBin, ModelPath: dest, Port: m.cfg.Port, AdvertisePort: m.cfg.AdvertisePort,
 		Threads: m.cfg.Threads, Variant: m.cfg.Variant, CtxSize: plan.CtxSize, Slots: plan.Slots, KVType: plan.KVType,
-	}, m.log)
-	rtCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { rt.Run(rtCtx); close(done) }()
-
-	if err := waitHealthy(rtCtx, rt, loadTimeout); err != nil {
-		cancel()
-		<-done
-		return m.fallback(ctx, prevRuntime, prevModelID, prevResidentBytes, d, err)
+	}
+	var rt *Runtime
+	var cancel context.CancelFunc
+	var done chan struct{}
+	accelErr := ""
+	if d.Accel != "" && d.Accel != AccelCPU {
+		// GPU/NPU first (ADR-038); if it does not come up, the CPU build.
+		if m.cfg.AccelServerBin == "" {
+			accelErr = d.Accel + ": this node has no Snapdragon build (re-provision with bin/llama/snapdragon), running on CPU"
+		} else {
+			acfg := cfg
+			acfg.ServerBin, acfg.AccelLib, acfg.Accel = m.cfg.AccelServerBin, m.cfg.AccelLib, d.Accel
+			var err error
+			if rt, cancel, done, err = startHealthy(ctx, acfg, m.log); err != nil {
+				accelErr = fmt.Sprintf("%s: %v, running on CPU (see runtime.log)", d.Accel, err)
+			}
+		}
+		if accelErr != "" {
+			m.log.Warn("GPU/NPU mode failed, using the CPU build", "accel", d.Accel, "err", accelErr)
+		}
+	}
+	if rt == nil {
+		var err error
+		if rt, cancel, done, err = startHealthy(ctx, cfg, m.log); err != nil {
+			return m.fallback(ctx, prevRuntime, prevModelID, prevResidentBytes, d, err)
+		}
 	}
 
 	now := time.Now()
@@ -489,8 +515,26 @@ func (m *Manager) load(ctx context.Context, dest string, d *proto.DesiredRuntime
 
 	m.mu.Lock()
 	m.runtime, m.cancel, m.done, m.current, m.residentBytes = rt, cancel, done, d.ModelID, d.ResidentBytes
+	m.accelErr = accelErr
 	m.mu.Unlock()
 	return nil
+}
+
+// startHealthy starts a runtime for cfg and waits until it serves. On
+// failure the runtime is already stopped. A GPU/NPU runtime fails as soon
+// as its server exits once: a backend that cannot load crashes at once, and
+// the CPU build should not wait out loadTimeout behind it.
+func startHealthy(ctx context.Context, cfg RuntimeConfig, log *slog.Logger) (*Runtime, context.CancelFunc, chan struct{}, error) {
+	rt := NewRuntime(cfg, log)
+	rtCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { rt.Run(rtCtx); close(done) }()
+	if err := waitHealthy(rtCtx, rt, loadTimeout, cfg.Accel != ""); err != nil {
+		cancel()
+		<-done
+		return nil, nil, nil, err
+	}
+	return rt, cancel, done, nil
 }
 
 // fallback restarts the previous model after a failed switch, if its file is
@@ -524,13 +568,16 @@ func (m *Manager) clearRuntime() {
 
 // waitHealthy polls rt's /health until it answers 200, ctx ends, or timeout
 // elapses.
-func waitHealthy(ctx context.Context, rt *Runtime, timeout time.Duration) error {
+func waitHealthy(ctx context.Context, rt *Runtime, timeout time.Duration, failOnExit bool) error {
 	deadline := time.Now().Add(timeout)
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {
 		if rt.healthy(ctx) {
 			return nil
+		}
+		if failOnExit && rt.restarts.Load() > 0 {
+			return errors.New("llama-server exited before it became healthy")
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("llama-server did not become healthy within %s", timeout)

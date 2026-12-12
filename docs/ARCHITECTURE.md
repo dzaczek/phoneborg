@@ -563,7 +563,9 @@ localhost or a trusted network and do not expose it to untrusted networks.
 - The agent is started over adb and does not survive a phone reboot;
   `pcprov watch` re-provisions when the phone is plugged in (ADR-001).
 - One model per phone; no model split across phones.
-- CPU only (static musl llama.cpp, no GPU/NPU backends, ADR-005).
+- CPU by default (static musl llama.cpp, ADR-005). GPU/NPU offload is an
+  opt-in, per-phone Snapdragon build (ADR-038); the NPU needs a Snapdragon
+  8 Gen 2 or newer and is untested on hardware.
 - One admin role: named admin tokens (ADR-026) identify who acted but all
   have the same rights; keys have no scopes, expiry or
   quotas (ADR-008).

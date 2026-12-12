@@ -31,6 +31,8 @@ func main() {
 	runtimeVariant := flag.String("runtime-variant", "", "llama.cpp build variant (set by pcprov); reported as the engine name")
 	rpcServer := flag.String("rpc-server", "", "ggml-rpc-server binary; lets the controller make this node a Big Brain member (ADR-034)")
 	primaWorker := flag.String("prima-worker", "", "prima.cpp llama-cli binary; lets the controller make this node a Big Brain member on prima.cpp (ADR-037)")
+	accelServer := flag.String("accel-server", "", "Snapdragon llama-server with the GPU (OpenCL) and NPU (Hexagon) backends (set by pcprov, ADR-038)")
+	accelLib := flag.String("accel-lib", "", "library directory of -accel-server")
 	memReserveMB := flag.Int("mem-reserve-mb", 600, "RAM reserved for Android and the agent when sizing a controller-desired model (ADR-012)")
 	flag.Parse()
 
@@ -41,6 +43,7 @@ func main() {
 		nodeID = nodeagent.NodeID(props)
 	}
 	var manager *nodeagent.Manager
+	var accel []string
 	if *llamaServer != "" {
 		if *advertisePort == 0 {
 			log.Error("-llama-server requires -advertise-port")
@@ -71,7 +74,12 @@ func main() {
 			MemReserveMB: *memReserveMB, StaticModelPath: *model, StaticCtxSize: *ctxSize,
 			RPCServerBin: *rpcServer, RPCThreads: rpcThreads, RPCCacheDir: rpcCacheDir,
 			PrimaWorkerBin: *primaWorker, NodeID: nodeID,
+			AccelServerBin: *accelServer, AccelLib: *accelLib,
 		}, log)
+		accel = nodeagent.DiscoverAccel(*accelServer, *accelLib)
+		if *accelServer != "" {
+			log.Info("GPU/NPU modes discovered", "accel", accel)
+		}
 	}
 	log.Info("node-agent starting", "version", version, "node_id", nodeID, "controller", *ctrl, "pid", os.Getpid())
 
@@ -83,6 +91,7 @@ func main() {
 		Version:       version,
 		BenchDuration: *benchDur,
 		BenchBufBytes: *benchBuf << 20,
+		Accel:         accel,
 	}, manager, log)
 	_ = a.Run(ctx)
 	log.Info("node-agent stopped")

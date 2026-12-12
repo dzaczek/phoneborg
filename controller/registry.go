@@ -4,7 +4,9 @@ package controller
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ type Registry struct {
 	nodes        map[string]*proto.Node
 	drained      map[string]bool   // by node id; survives re-registration and Forget
 	aliases      map[string]string // node id -> alias; survives re-registration and Forget
+	accel        map[string]string // node id -> GPU/NPU mode (ADR-038); survives like aliases
 	now          func() time.Time
 	suspectAfter time.Duration
 	offlineAfter time.Duration
@@ -34,6 +37,7 @@ func NewRegistry(suspectAfter, offlineAfter time.Duration, log *slog.Logger) *Re
 		nodes:        map[string]*proto.Node{},
 		drained:      map[string]bool{},
 		aliases:      map[string]string{},
+		accel:        map[string]string{},
 		now:          time.Now,
 		suspectAfter: suspectAfter,
 		offlineAfter: offlineAfter,
@@ -247,6 +251,55 @@ func (r *Registry) LoadAliases(aliases map[string]string) {
 		if validAlias(a) {
 			r.aliases[id] = a
 		}
+	}
+}
+
+// ErrAccelUnsupported: the node did not report the GPU/NPU mode (ADR-038).
+var ErrAccelUnsupported = errors.New(`accel must be "cpu" or one of the modes the node reports (inventory.accel)`)
+
+// SetAccel sets a node's GPU/NPU mode (ADR-038); "" or "cpu" clears it. A
+// mode must be one the node's Snapdragon build reported at registration.
+func (r *Registry) SetAccel(id, mode string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n, known := r.nodes[id]
+	if !known {
+		return ErrUnknownNode
+	}
+	if mode == "" || mode == "cpu" {
+		delete(r.accel, id)
+		return nil
+	}
+	if !slices.Contains(n.Inventory.Accel, mode) {
+		return ErrAccelUnsupported
+	}
+	r.accel[id] = mode
+	return nil
+}
+
+// Accel returns a node's GPU/NPU mode; "" = CPU.
+func (r *Registry) Accel(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.accel[id]
+}
+
+// Accels returns a copy of the GPU/NPU modes by node id.
+func (r *Registry) Accels() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.accel)
+}
+
+// LoadAccels replaces the GPU/NPU modes, e.g. with the persisted ones at
+// startup. They are checked against a node's modes when it is set, not here:
+// nodes register after the controller starts.
+func (r *Registry) LoadAccels(accel map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.accel = maps.Clone(accel)
+	if r.accel == nil {
+		r.accel = map[string]string{}
 	}
 }
 
