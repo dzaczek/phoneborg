@@ -1447,6 +1447,9 @@ the reason (`accel_error`; details in the phone's `runtime.log`).
 | `npu` | Hexagon v73 or newer: Snapdragon 8 Gen 2, 8 Gen 3, 8s Gen 3, 8 Elite, 8 Elite Gen 5 |
 | `gpu+npu` | both |
 
+Per-SoC list (Snapdragon, MediaTek, Tensor, Exynos) and which models gain:
+[REAL_PHONES.md](REAL_PHONES.md#gpu-and-npu-which-phones).
+
 Use Q4_0 or Q8_0 models: the GPU and NPU kernels are written for them, other
 quantizations (Q4_K_M...) partly run on the CPU. Token generation is limited
 by memory bandwidth, which the CPU, GPU and NPU share, so expect the gain

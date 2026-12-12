@@ -15,6 +15,7 @@ Any ARM64 Android phone with USB debugging can join. What makes one useful:
 | **RAM** | decides which models fit (class `xs` < 3 GiB … `xl` 10 GiB+). Android and its apps take ~0.65 GiB on a bare emulator and ~2.4 GiB on a real Mi 8. | `MemTotal` / `MemAvailable` (step 3) |
 | **Memory bandwidth (SoC)** | generation speed is bandwidth bound; it sets the performance tier (`t1`..`t4`). A Snapdragon 845 measures ~7 GB/s (`t2`). Newer flagship SoCs should do better (not yet measured). | `ro.soc.model`; after joining, `pbctl nodes` shows the tier |
 | **dotprod / i8mm** | pcprov picks the fastest llama.cpp build the CPU supports: dotprod+fp16 (Snapdragon 855 and newer), fp16 only (e.g. Snapdragon 845), or plain ARMv8. i8mm makes prompt processing much faster. | `asimddp`, `asimdhp`, `i8mm` in `/proc/cpuinfo` |
+| **GPU / NPU (optional)** | only Snapdragon phones can offload: the GPU on 8 Gen 1 and newer, the NPU on 8 Gen 2 and newer. MediaTek, Tensor and Exynos phones run on the CPU. | [GPU and NPU: which phones](#gpu-and-npu-which-phones) |
 | **Thermals** | a hot phone throttles; the controller stops sending new sessions at 75 °C by default | battery temperature under load (step 3) |
 | **Battery care** | a phone on USB 24/7 sits at 100% and can swell | charge limit in the ROM (step 4) |
 | **USB-C and a powered hub** | 2–3 A per port for several phones | – |
@@ -383,3 +384,99 @@ Rules of thumb:
 - The controller predicts each model's speed per phone and will not place a
   model predicted below 3 tok/s (`-min-predicted-tok-s`) unless pinned; see
   [OPERATIONS.md](OPERATIONS.md#performance-tiers-and-predicted-speed).
+
+## GPU and NPU: which phones
+
+By default every phone runs llama.cpp on its CPU. The opt-in Snapdragon build
+(ADR-038, [OPERATIONS.md](OPERATIONS.md#gpu-and-npu-experimental)) can also
+offload to the Adreno GPU (llama.cpp OpenCL backend) and the Hexagon NPU
+(llama.cpp Hexagon/HTP backend). You do not need to look up your phone: the
+agent runs `llama-server --list-devices` and offers only the modes that work
+(`pbctl nodes`, column GPU/NPU in the panel). The tables below say what to
+expect before you buy or plug in a phone.
+
+**Measured** means tried on a phone in the reference cluster
+([BENCHMARKS.md](BENCHMARKS.md#gpu-and-npu-snapdragon-build)); **expected**
+follows from llama.cpp's documented support and has not been tried here.
+
+### Snapdragon
+
+The GPU needs an Adreno driver with OpenCL 3.0 symbols. The NPU needs Hexagon
+v73 or newer: upstream llama.cpp builds HTP libraries for v73, v75, v79 and
+v81 only, and reports older ones as "under supported range".
+
+| SoC | Example phones | GPU (Adreno) | `gpu` | NPU (Hexagon) | `npu` |
+|---|---|---|---|---|---|
+| Snapdragon 845 (SDM845) | Xiaomi Mi 8, OnePlus 6, Pixel 3 | 630 | no, **measured** (Mi 8): driver lacks `clCreateBufferWithProperties` | v65 | no |
+| Snapdragon 855/860 (SM8150) | Xiaomi Mi 9, OnePlus 7, POCO X3 Pro | 640 | no, **measured** (MI 9) | v66 | no |
+| Snapdragon 865/870 (SM8250) | POCO F3, OnePlus 8, Mi 10 | 650 | no, **measured** (POCO F3) | v66 | no |
+| Snapdragon 888 (SM8350) | OnePlus 9, Mi 11, Galaxy S21 (US) | 660 | expected no (Adreno 6xx driver) | v68 | no |
+| Snapdragon 8 Gen 1 (SM8450) | OnePlus 10T, Galaxy S22 (US) | 730 | **yes, measured** (OnePlus 10T) | v69 | no, **measured**: "v69 under supported range" |
+| Snapdragon 8+ Gen 1 (SM8475) | Xiaomi 12S, Galaxy Z Fold4 | 730 | expected yes (same GPU as 8 Gen 1) | v69 | no |
+| Snapdragon 8 Gen 2 (SM8550) | Galaxy S23, OnePlus 11, Xiaomi 13 | 740 | expected yes | v73 | expected yes |
+| Snapdragon 8s Gen 3 (SM8635) | Xiaomi 14 Civi, POCO F6 | 735 | expected yes | v73 | expected yes |
+| Snapdragon 8 Gen 3 (SM8650) | Galaxy S24 (US), OnePlus 12, Xiaomi 14 | 750 | expected yes | v75 | expected yes |
+| Snapdragon 8 Elite (SM8750) | Galaxy S25, OnePlus 13, Xiaomi 15 | 830 | expected yes | v79 | expected yes (upstream docs show runs on v79) |
+| Snapdragon 8 Elite Gen 5 (SM8850) | 2025/26 flagships | 840 | expected yes | v81 | expected yes |
+| Snapdragon 7-series, 6-series | mid-range phones | 6xx/7xx | Adreno 7xx: maybe; 6xx: no | varies | only if v73+; `--list-devices` decides |
+
+### Other SoCs
+
+| SoC family | GPU | `gpu` | NPU | `npu` |
+|---|---|---|---|---|
+| Google Tensor G1–G4 (Pixel 6–9) | Mali | no, **measured** (Pixel 8 Pro: no devices) | Google TPU | no: no llama.cpp backend |
+| Google Tensor G5 (Pixel 10) | PowerVR | no | Google TPU | no |
+| Samsung Exynos | Mali or Xclipse (AMD) | no | Samsung NPU | no: no llama.cpp backend |
+| MediaTek Dimensity / Helio | Mali / Immortalis | no (see below) | MediaTek APU/NPU | no (see below) |
+| Tegra TV boxes (Shield) | NVIDIA | no | – | no |
+
+The OpenCL backend in this build is written for Adreno (and Intel); on other
+GPUs it reports no device, so these phones show "CPU only" even if pcprov
+pushed the Snapdragon build to them (it pushes it to any phone with
+`/vendor/lib64/libOpenCL.so`).
+
+### MediaTek: NPU in theory
+
+MediaTek calls its NPU the APU (NPU since the Dimensity 8300/9400). llama.cpp
+has **no MediaTek APU backend** (none upstream, no maintained fork found,
+2026-12), so PhoneBorg cannot use it. The only route to the MediaTek NPU for
+LLMs is MediaTek NeuroPilot through Google's LiteRT (LiteRT-LM), with models
+compiled ahead of time for that SoC (not GGUF) and, for LLMs, early access.
+Google lists these SoCs as supported:
+
+| Dimensity | Chip | AI unit | LiteRT NeuroPilot | PhoneBorg `npu` |
+|---|---|---|---|---|
+| 7300 | MT6878 | APU | yes | no |
+| 8300 | MT6897 | NPU 780 | yes | no |
+| 9000 / 9000+ | MT6983 | APU 590 (5th gen) | yes | no |
+| 9200 / 9200+ | MT6985 | APU 690 (6th gen) | yes | no |
+| 9300 / 9300+ | MT6989 | APU 790 (7th gen) | yes | no |
+| 9400 / 9400+ | MT6991 | NPU 890 (8th gen) | yes | no |
+| 9500 | MT6993 | NPU 990 | yes | no |
+| older Dimensity (700–8200, 1000–1200), Helio | – | older APU or none | no | no |
+
+Supporting it would mean a second runtime next to llama-server (LiteRT-LM),
+its own model format per SoC and a different API; that is not planned. The
+Mali/Immortalis GPU could in principle run llama.cpp's Vulkan backend, but
+reports on Android show it slower than the CPU or unstable, and this build
+does not include Vulkan. On MediaTek phones use the CPU build; the
+Dimensity 9xxx CPUs have i8mm and high memory bandwidth, which is what
+matters for generation anyway.
+
+### Which models to offload
+
+| Model | Gain from `gpu` on the 8 Gen 1 | Advice |
+|---|---|---|
+| ~1B (Llama 3.2 1B Q4_0) | +0% prompt, +7% generation (**measured**) | stay on `cpu`: not worth it |
+| 8B (qwen3-8b Q4_K_M) | 2.7x prompt, 1.4x generation (**measured**) | use `gpu` |
+| 3–4B | *untested*; between the two | measure both, keep the faster |
+| MoE (Qwen3-30B-A3B), Big Brain pools | – | always CPU (RPC/prima members use the CPU build) |
+
+- Prefer **Q4_0** or **Q8_0** GGUFs: the Adreno OpenCL kernels are written for
+  them; the Hexagon backend supports Q4_0, Q8_0, MXFP4 and F32. Other
+  quantizations (Q4_K_M, …) run but partly fall back to the CPU, as in the
+  8B row above.
+- The GPU and NPU share the phone's RAM, so the same model fits as on the
+  CPU; they do not make a larger model fit.
+- Generation is limited by memory bandwidth, shared by CPU, GPU and NPU;
+  expect the largest gain in prompt processing (long inputs, RAG, agents).
