@@ -1443,7 +1443,7 @@ the reason (`accel_error`; details in the phone's `runtime.log`).
 
 | Mode | Needs |
 |---|---|
-| `gpu` | Adreno GPU (Snapdragon 6xx/7xx/8xx series); Mali and other GPUs are not supported by llama.cpp's OpenCL backend |
+| `gpu` | Adreno 7xx or newer with an OpenCL 3.0 driver (Snapdragon 8 Gen 1 and newer, some 7-series). Adreno 6xx phones (Snapdragon 845/855/865) fail: their driver lacks OpenCL 3.0 symbols. Mali and other GPUs are not supported by llama.cpp's OpenCL backend |
 | `npu` | Hexagon v73 or newer: Snapdragon 8 Gen 2, 8 Gen 3, 8s Gen 3, 8 Elite, 8 Elite Gen 5 |
 | `gpu+npu` | both |
 
@@ -1451,7 +1451,7 @@ Use Q4_0 or Q8_0 models: the GPU and NPU kernels are written for them, other
 quantizations (Q4_K_M...) partly run on the CPU. Token generation is limited
 by memory bandwidth, which the CPU, GPU and NPU share, so expect the gain
 mostly in prompt processing; compare tok/s in the panel before keeping a
-mode. Big Brain members always use the CPU build. On a Mac with Colima, the
+mode. Measured numbers: [BENCHMARKS.md](BENCHMARKS.md#gpu-and-npu-snapdragon-build). Big Brain members always use the CPU build. On a Mac with Colima, the
 toolchain image needs Rosetta (`colima start <profile> --vm-type vz
 --vz-rosetta`): under QEMU emulation the Hexagon SDK's `qaic` is killed.
 

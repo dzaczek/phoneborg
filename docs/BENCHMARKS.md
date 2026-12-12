@@ -36,6 +36,7 @@ token generation).
 - [Semantic router classifier](#semantic-router-classifier)
 - [Big Brain: one model across phones](#big-brain-one-model-across-phones)
 - [prima.cpp vs RPC](#primacpp-vs-rpc)
+- [GPU and NPU (Snapdragon build)](#gpu-and-npu-snapdragon-build)
 - [Memory: what Android leaves free](#memory-what-android-leaves-free)
 - [Other small measurements](#other-small-measurements)
 
@@ -718,6 +719,30 @@ Time until the pool reported ready:
 - prima.cpp runs only `llama` and `qwen2` models, and its server returns no
   `timings`. For Qwen3 MoE and gpt-oss, RPC stays the only backend. Use
   `backend=prima` for dense Qwen2.5 and Llama models.
+
+## GPU and NPU (Snapdragon build)
+
+2026-12-12, ADR-038. Build `make llama-snapdragon` at llama.cpp b11136
+(`armv8.2-a+fp16`), model Llama-3.2-1B-Instruct Q4_0, `-t 4 -c 2048 -np 1`,
+a 500-token prompt and 64 generated tokens, second of two runs. CPU is the
+cluster's musl build (best variant per phone). The phones kept serving
+their own model meanwhile, so absolute numbers are lower than on idle
+phones; compare within a row.
+
+| Phone | SoC / GPU / Hexagon | `--list-devices` | CPU prompt / gen tok/s | GPU prompt / gen tok/s |
+|---|---|---|---|---|
+| OnePlus 10T (NE2213) | SM8450 / Adreno 730 / v69 | GPUOpenCL; HTP "v69 under supported range" | 106.6 / 13.7 | 107.1 / 14.7 |
+| POCO F3 | SM8250 / Adreno 650 / v66 | does not start: driver lacks `clCreateBufferWithProperties` (OpenCL 3.0) | – | – |
+| MI 9 | SM8150 / Adreno 640 / v66 | same | – | – |
+| MI 8 | SDM845 / Adreno 630 / v65 | same | – | – |
+| Pixel 8 Pro | Tensor G3 / Mali-G715 / – | no devices (llama.cpp OpenCL supports Adreno and Intel only) | – | – |
+
+Conclusions: in this cluster only the 8 Gen 1 can use the GPU, and with a
+1B Q4_0 model it is about as fast as its CPU (+7% generation, same prompt
+speed): generation is bound by memory bandwidth, which the GPU shares. The
+Adreno 6xx phones' vendor OpenCL is too old for llama.cpp's OpenCL backend,
+so the agent offers them "CPU only". The NPU needs Hexagon v73+ (8 Gen 2
+and newer); none of these phones has it, so the NPU path is untested here.
 
 ## Memory: what Android leaves free
 

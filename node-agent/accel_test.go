@@ -19,13 +19,13 @@ func TestParseAccelDevices(t *testing.T) {
 		want      []string
 	}{
 		{"none", "Available devices:\n  (none)\n", nil},
-		{"gpu only (Adreno 6xx/7xx)", "ggml_opencl: device: 'QUALCOMM Adreno(TM) 730'\nAvailable devices:\n  GPUOpenCL: QUALCOMM Adreno(TM) 730 (3742 MiB, 3742 MiB free)\n",
+		{"gpu only (Adreno 7xx, Hexagon below v73)", "ggml_opencl: device: 'QUALCOMM Adreno(TM) 730'\nAvailable devices:\n  GPUOpenCL: QUALCOMM Adreno(TM) 730 (3742 MiB, 3742 MiB free)\n",
 			[]string{AccelGPU}},
 		{"gpu and npu (8 Gen 2+)", "Available devices:\n  HTP0: Hexagon (2048 MiB, 2048 MiB free)\n  GPUOpenCL: QUALCOMM Adreno(TM) 740 (5000 MiB, 5000 MiB free)\n",
 			[]string{AccelGPU, AccelNPU, AccelGPUNPU}},
 		{"npu below v73 is not offered", "ggml-hex: Hexagon arch v69 is under supported range, capping at v73\nAvailable devices:\n  HTP0: Hexagon (2048 MiB, 2048 MiB free)\n  GPUOpenCL: QUALCOMM Adreno(TM) 730 (3742 MiB, 3742 MiB free)\n",
 			[]string{AccelGPU}},
-		{"failed binary", "CANNOT LINK EXECUTABLE \"llama-server\": library \"libOpenCL.so\" not found\n", nil},
+		{"Adreno 6xx driver without OpenCL 3.0", "CANNOT LINK EXECUTABLE \"llama-server\": cannot locate symbol \"clCreateBufferWithProperties\" referenced by \"libggml-opencl.so\"...\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ParseAccelDevices(tc.out); !reflect.DeepEqual(got, tc.want) {
