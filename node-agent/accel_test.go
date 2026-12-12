@@ -132,3 +132,22 @@ func TestManagerAccelLoad(t *testing.T) {
 		}
 	})
 }
+
+// A GPU/NPU server keeps the weights in driver buffers, outside its RssAnon
+// and MemAvailable: the memory budget must still count what stopping it frees,
+// or no other setting of the same model (CPU included) ever fits again.
+func TestStoppedServerBytesAccel(t *testing.T) {
+	const planned = int64(1) << 40
+	for _, tc := range []struct {
+		accel string
+		want  bool
+	}{{AccelGPU, true}, {"", false}} {
+		m := NewManager(ManagerConfig{}, discardLog())
+		rt := &Runtime{cfg: RuntimeConfig{Accel: tc.accel}}
+		rt.pid.Store(int32(os.Getpid()))
+		m.runtime, m.ramBytes = rt, planned
+		if got := m.stoppedServerBytes() == uint64(planned); got != tc.want {
+			t.Errorf("accel %q: counts the planned bytes = %v, want %v", tc.accel, got, tc.want)
+		}
+	}
+}
