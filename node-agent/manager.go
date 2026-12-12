@@ -6,6 +6,7 @@ package nodeagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -520,13 +521,15 @@ func (m *Manager) load(ctx context.Context, dest string, d *proto.DesiredRuntime
 }
 
 // startHealthy starts a runtime for cfg and waits until it serves. On
-// failure the runtime is already stopped.
+// failure the runtime is already stopped. A GPU/NPU runtime fails as soon
+// as its server exits once: a backend that cannot load crashes at once, and
+// the CPU build should not wait out loadTimeout behind it.
 func startHealthy(ctx context.Context, cfg RuntimeConfig, log *slog.Logger) (*Runtime, context.CancelFunc, chan struct{}, error) {
 	rt := NewRuntime(cfg, log)
 	rtCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { rt.Run(rtCtx); close(done) }()
-	if err := waitHealthy(rtCtx, rt, loadTimeout); err != nil {
+	if err := waitHealthy(rtCtx, rt, loadTimeout, cfg.Accel != ""); err != nil {
 		cancel()
 		<-done
 		return nil, nil, nil, err
@@ -565,13 +568,16 @@ func (m *Manager) clearRuntime() {
 
 // waitHealthy polls rt's /health until it answers 200, ctx ends, or timeout
 // elapses.
-func waitHealthy(ctx context.Context, rt *Runtime, timeout time.Duration) error {
+func waitHealthy(ctx context.Context, rt *Runtime, timeout time.Duration, failOnExit bool) error {
 	deadline := time.Now().Add(timeout)
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {
 		if rt.healthy(ctx) {
 			return nil
+		}
+		if failOnExit && rt.restarts.Load() > 0 {
+			return errors.New("llama-server exited before it became healthy")
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("llama-server did not become healthy within %s", timeout)
