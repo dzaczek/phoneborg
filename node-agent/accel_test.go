@@ -44,9 +44,9 @@ func TestServerArgs(t *testing.T) {
 	for accel, suffix := range map[string]string{
 		"":          "",
 		AccelCPU:    "",
-		AccelGPU:    " -ngl 99 --device GPUOpenCL",
-		AccelNPU:    " -ngl 99 --device HTP0",
-		AccelGPUNPU: " -ngl 99 --device HTP0,GPUOpenCL",
+		AccelGPU:    " -ngl 99 --device GPUOpenCL --load-mode none",
+		AccelNPU:    " -ngl 99 --device HTP0 --load-mode none",
+		AccelGPUNPU: " -ngl 99 --device HTP0,GPUOpenCL --load-mode none",
 	} {
 		cfg := base
 		cfg.Accel, cfg.KVType = accel, "q8_0"
@@ -131,4 +131,54 @@ func TestManagerAccelLoad(t *testing.T) {
 			t.Fatalf("engine %q, accel_error %q", st.Engine, st.AccelError)
 		}
 	})
+}
+
+// A GPU/NPU server keeps the weights in driver buffers, outside its RssAnon
+// and MemAvailable: the memory budget must still count what stopping it frees,
+// or no other setting of the same model (CPU included) ever fits again.
+func TestStoppedServerBytesAccel(t *testing.T) {
+	const planned = int64(1) << 40
+	for _, tc := range []struct {
+		accel string
+		want  bool
+	}{{AccelGPU, true}, {"", false}} {
+		m := NewManager(ManagerConfig{}, discardLog())
+		rt := &Runtime{cfg: RuntimeConfig{Accel: tc.accel}}
+		rt.pid.Store(int32(os.Getpid()))
+		m.runtime, m.ramBytes = rt, planned
+		if got := m.stoppedServerBytes() == uint64(planned); got != tc.want {
+			t.Errorf("accel %q: counts the planned bytes = %v, want %v", tc.accel, got, tc.want)
+		}
+	}
+}
+
+// A GPU/NPU run keeps room for the driver; a model that only fits without it
+// runs on the CPU and says why.
+func TestPlanRuntimeAccelHeadroom(t *testing.T) {
+	req := SizingRequest{FileSizeBytes: 4 << 30, Shape: ModelShape{Layers: 36, KVHeads: 8, HeadDim: 128},
+		CtxSize: 16384, Slots: 1, KVType: "f16"}
+	need := func(budget int64, accel string) (SizingPlan, string, string, error) {
+		r := req
+		r.BudgetBytes = budget
+		return planRuntime(r, accel)
+	}
+	// The smallest budget that fits on the CPU, found by halving.
+	lo, hi := int64(0), int64(64)<<30
+	for hi-lo > mib {
+		mid := (lo + hi) / 2
+		if _, _, _, err := need(mid, AccelCPU); err == nil {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	if _, run, why, err := need(hi, AccelGPU); err != nil || run != "" || !strings.Contains(why, "running on CPU") {
+		t.Fatalf("tight budget: run %q, why %q, err %v; want the CPU with a reason", run, why, err)
+	}
+	if _, run, why, err := need(hi+accelHeadroomBytes, AccelGPU); err != nil || run != AccelGPU || why != "" {
+		t.Fatalf("budget with headroom: run %q, why %q, err %v; want the GPU", run, why, err)
+	}
+	if _, run, why, err := need(hi, AccelCPU); err != nil || run != "" || why != "" {
+		t.Fatalf("cpu: run %q, why %q, err %v", run, why, err)
+	}
 }

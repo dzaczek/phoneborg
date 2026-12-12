@@ -303,7 +303,7 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 	}
 
 	budget := m.budgetBytes()
-	plan, err := PlanMemory(SizingRequest{
+	sizing := SizingRequest{
 		FileSizeBytes: fi.Size(),
 		ResidentBytes: d.ResidentBytes,
 		Shape:         ModelShape{Layers: d.Layers, KVHeads: d.KVHeads, HeadDim: d.HeadDim},
@@ -311,7 +311,14 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 		Slots:         d.Slots,
 		KVType:        d.KVType,
 		BudgetBytes:   budget,
-	})
+	}
+	plan, runAccel, noRoomForAccel, err := planRuntime(sizing, d.Accel)
+	run := d
+	if runAccel != d.Accel {
+		cpu := *d
+		cpu.Accel = runAccel
+		run = &cpu
+	}
 	if err != nil {
 		if m.serving(d.ModelID) {
 			// The model is already running (e.g. started by pcprov -model) and
@@ -334,12 +341,15 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 	m.mu.Unlock()
 
 	m.setSubState("loading")
-	if err := m.load(ctx, dest, d, plan); err != nil {
+	if err := m.load(ctx, dest, run, plan); err != nil {
 		m.fail(d, err, log)
 		return
 	}
 
 	m.mu.Lock()
+	if noRoomForAccel != "" {
+		m.accelErr = noRoomForAccel
+	}
 	m.lastApplied, m.lastErr = d, ""
 	m.resetBackoffLocked()
 	m.mu.Unlock()
@@ -445,16 +455,20 @@ func (m *Manager) makeRoom(dest string, needed int64) error {
 	return evictLRU(m.cfg.ModelsDir, keep, dest, free, needed, m.log)
 }
 
-// budgetBytes is the memory sizing budget (ADR-012): MemAvailable plus the
-// RssAnon of the currently running llama-server (which load will stop),
-// minus the configured reserve. RssAnon, not total RSS: see MemoryBudget.
+// budgetBytes is the memory sizing budget (ADR-012): MemAvailable plus what
+// stopping the currently running llama-server frees (load stops it), minus
+// the configured reserve.
 func (m *Manager) budgetBytes() int64 {
-	return MemoryBudget(AvailableRAM(), m.currentServerRssAnonBytes(), int64(m.cfg.MemReserveMB)*mib)
+	return MemoryBudget(AvailableRAM(), m.stoppedServerBytes(), int64(m.cfg.MemReserveMB)*mib)
 }
 
-func (m *Manager) currentServerRssAnonBytes() uint64 {
+// stoppedServerBytes is the running llama-server's RssAnon (not total RSS:
+// see MemoryBudget). A GPU/NPU server (ADR-038) keeps the weights in driver
+// buffers that neither its RssAnon nor MemAvailable shows, so for it the
+// larger of RssAnon and its planned RAM estimate.
+func (m *Manager) stoppedServerBytes() uint64 {
 	m.mu.Lock()
-	rt := m.runtime
+	rt, planned := m.runtime, m.ramBytes
 	m.mu.Unlock()
 	if rt == nil {
 		return 0
@@ -463,7 +477,11 @@ func (m *Manager) currentServerRssAnonBytes() uint64 {
 	if pid == 0 {
 		return 0
 	}
-	return ParseMeminfo(readFile(fmt.Sprintf("/proc/%d/status", pid)))["RssAnon"]
+	rss := ParseMeminfo(readFile(fmt.Sprintf("/proc/%d/status", pid)))["RssAnon"]
+	if rt.cfg.Accel != "" && planned > 0 && uint64(planned) > rss {
+		return uint64(planned)
+	}
+	return rss
 }
 
 // load stops the current llama-server (if any) and starts the new model,

@@ -737,22 +737,45 @@ phones; compare within a row.
 | MI 8 | SDM845 / Adreno 630 / v65 | same | – | – |
 | Pixel 8 Pro | Tensor G3 / Mali-G715 / – | no devices (llama.cpp OpenCL supports Adreno and Intel only) | – | – |
 
-The same OnePlus serving its production model, qwen3-8b Q4_K_M (`-t 7 -c
-8192`), switched with `pbctl accel b82175b7 gpu`; numbers are the agent's
-self-test (92-token prompt, 32 tokens):
+The same OnePlus serving its production model, qwen3-8b Q4_K_M, switched
+with `pbctl accel b82175b7 gpu|cpu` on a cleaned cluster (no stray servers
+on the phone, nothing else in flight; SoC 46-48 °C). Three requests through
+the gateway to `node/oneplus`, each a 697-token prompt and 128 generated
+tokens; the three runs agree within 2% except where a range is given. The
+agent sizes the run itself (ADR-012), so the context and KV cache differ:
 
-| qwen3-8b Q4_K_M on the 8 Gen 1 | prompt tok/s | gen tok/s |
-|---|---|---|
-| CPU (musl, armv8.2-a+dotprod+fp16) | 8.50 | 3.41 |
-| GPU (`llama.cpp/snapdragon+gpu`) | 23.16 | 4.78 |
+| qwen3-8b Q4_K_M on the 8 Gen 1 | context, KV cache | prompt tok/s | gen tok/s |
+|---|---|---|---|
+| CPU (musl, armv8.2-a+dotprod+fp16) | 16k, q8_0 + flash attention | 6.8-7.8 | 3.4 |
+| GPU, before the fixes below | 16k, q8_0 (flash attention unsupported, off) | 15.5 | 1.9 |
+| GPU (`--load-mode none`, f16 KV, 1 GiB headroom) | 8k, f16 | 10.2 | 2.8 |
 
-Conclusions: in this cluster only the 8 Gen 1 can use the GPU. With a small
-1B model it is about as fast as its CPU (+7% generation); with the 8B model
-it is clearly faster: 2.7x prompt processing and +40% generation, as the
-CPU's compute, not only memory bandwidth, limits the larger model. The
-Adreno 6xx phones' vendor OpenCL is too old for llama.cpp's OpenCL backend,
-so the agent offers them "CPU only". The NPU needs Hexagon v73+ (8 Gen 2
-and newer); none of these phones has it, so the NPU path is untested here.
+The first measurement in this section, from the agent's 92-token self-test
+(CPU 8.50 / 3.41, GPU 23.16 / 4.78 tok/s), did not hold up with a longer
+prompt and is replaced by the table above.
+
+Conclusions: in this cluster only the 8 Gen 1 can use the GPU, and it is
+not a clear win. With a 1B Q4_0 model it is about as fast as its CPU; with
+qwen3-8b Q4_K_M it processes prompts about 1.4x faster but generates about
+17% slower, so for chat the CPU stays the better choice (the OnePlus runs
+on the CPU). The GPU also needs more RAM than the CPU for the same model:
+three problems found while measuring were fixed in the agent:
+
+- After a switch to the GPU the agent could not size any other run of the
+  model (the CPU included): the weights sit in driver buffers that neither
+  the server's RssAnon nor MemAvailable shows. It now counts the planned
+  estimate for a GPU/NPU server.
+- With mmap the mapped file and the GPU copy of the weights are both
+  resident while the model loads; an 8B model with a 16k f16 cache thrashed
+  the phone and timed out. GPU/NPU runs now load with `--load-mode none`.
+- The estimate left nothing for the driver (6 MB free with a 16k f16
+  cache), and a q8_0 cache is slow on the GPU without flash attention.
+  GPU/NPU runs now keep 1 GiB free and an f16 cache, giving up context.
+
+The Adreno 6xx phones' vendor OpenCL is too old for llama.cpp's OpenCL
+backend, so the agent offers them "CPU only". The NPU needs Hexagon v73+
+(8 Gen 2 and newer); none of these phones has it, so the NPU path is
+untested here.
 
 ## Memory: what Android leaves free
 
