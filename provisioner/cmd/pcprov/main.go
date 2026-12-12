@@ -49,6 +49,7 @@ func main() {
 	llamaDir := fs.String("llama-dir", "bin/llama", "directory of llama.cpp ARM_ARCH variant builds (make llama-all); the best one for each phone's CPU is picked automatically")
 	primaDir := fs.String("prima-dir", "bin/prima", "directory of prima.cpp variant builds named like -llama-dir's (make prima-all); a phone gets the worker of its llama variant, and can then join prima.cpp Big Brain pools (ADR-037)")
 	servePort := fs.Int("serve-port", 18090, "on-device llama-server port")
+	accelDir := fs.String("accel-dir", "bin/llama/snapdragon", "Snapdragon GPU/NPU build of llama-server (make llama-snapdragon); pushed to phones with Adreno/Hexagon vendor libraries, skipped when missing (ADR-038)")
 	all := fs.Bool("all", false, "provision all ready devices")
 	slimFlag := fs.Bool("slim", false, "run slim after a successful provision (provision, watch)")
 	slimTelephony := fs.Bool("slim-telephony", false, "slim/unslim: also disable dialer/contacts (off by default)")
@@ -69,7 +70,7 @@ func main() {
 	adb := provisioner.ADB{Bin: *adbBin, Timeout: 60 * time.Second}
 	p := &provisioner.Provisioner{ADB: adb, Log: log, Opts: provisioner.Options{
 		AgentBinary: *agent, ControllerPort: *port, AgentArgs: *agentArgs,
-		Model: *model, LlamaServer: *llamaServer, LlamaDir: *llamaDir, PrimaDir: *primaDir, ServePort: *servePort}}
+		Model: *model, LlamaServer: *llamaServer, LlamaDir: *llamaDir, PrimaDir: *primaDir, ServePort: *servePort, AccelDir: *accelDir}}
 
 	for _, c := range connects {
 		if err := adb.Connect(ctx, c); err != nil {

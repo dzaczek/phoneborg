@@ -22,6 +22,7 @@ type Config struct {
 	Version       string
 	BenchDuration time.Duration
 	BenchBufBytes int
+	Accel         []string // GPU/NPU modes found by DiscoverAccel (ADR-038), sent in the inventory
 }
 
 type Agent struct {
@@ -63,6 +64,7 @@ func (a *Agent) Run(ctx context.Context) error {
 
 func (a *Agent) session(ctx context.Context, props map[string]string) error {
 	inv := Discover(props, a.cfg.Version)
+	inv.Accel = a.cfg.Accel
 	var resp proto.RegisterResponse
 	if err := a.post(ctx, proto.PathRegister, proto.RegisterRequest{NodeID: a.cfg.NodeID, Inventory: inv}, &resp); err != nil {
 		return fmt.Errorf("register: %w", err)

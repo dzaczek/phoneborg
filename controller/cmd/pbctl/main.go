@@ -34,6 +34,7 @@ commands:
   drain <id>                  stop sending new requests to a node (ext:<name> for external nodes)
   undrain <id>                put a drained node back into rotation
   forget <id>                 remove a node (it re-registers if alive)
+  accel <id> <mode>           GPU/NPU mode: cpu, gpu, npu or gpu+npu (only modes the node reports, ADR-038)
   mmb                         multi-model benchmark runs (ADR-028)
   mmb run [nodes=a,b] [pool=P] [models=x,y] [parallel]
                               load every model that fits (or the given ones) on each phone and time it;
@@ -195,6 +196,9 @@ func dispatch(c *client, o *out, args []string) error {
 		}
 		raw, err := c.do(http.MethodPost, "/admin/nodes/"+pathEscape(id)+"/"+cmd, nil)
 		return o.done(raw, err, fmt.Sprintf("node %s %sed", id, cmd))
+	case cmd == "accel" && len(rest) == 2:
+		raw, err := c.do(http.MethodPost, "/admin/nodes/"+pathEscape(rest[0])+"/accel", map[string]string{"accel": rest[1]})
+		return o.done(raw, err, fmt.Sprintf("node %s: accel %s (the model reloads)", rest[0], rest[1]))
 	case cmd == "forget":
 		id, err := one()
 		if err != nil {

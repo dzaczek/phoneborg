@@ -57,6 +57,30 @@ function modelCell(rt) {
     rt.error ? h('span.cell-sub', { title: rt.error }, rt.error.length > 60 ? rt.error.slice(0, 60) + '…' : rt.error) : null];
 }
 
+// GPU/NPU mode (ADR-038): only the modes the phone's Snapdragon build
+// reported are offered; a phone without them shows "CPU only".
+const ACCEL_LABEL = { cpu: 'CPU', gpu: 'GPU (Adreno)', npu: 'NPU (Hexagon)', 'gpu+npu': 'GPU + NPU' };
+const ACCEL_HINT = 'Offloads the model to the GPU and/or NPU. Fastest with Q4_0 / Q8_0 models; other quantizations partly run on the CPU. The phone reloads its model; if the mode fails it falls back to CPU.';
+
+async function setAccel(n, accel) {
+  try {
+    await api('POST', '/admin/nodes/' + encodeURIComponent(n.id) + '/accel', { accel });
+    toast(`${n.id}: ${ACCEL_LABEL[accel] || accel}, the model reloads.`);
+  } catch (e) {
+    if (e.status !== 401 && e.status !== 503) errorToast(e);
+  }
+  refreshNow();
+}
+
+function accelCell(n) {
+  const modes = n.accel_supported || ['cpu'];
+  if (modes.length < 2) return h('span.muted', null, 'CPU only');
+  const sel = h('select', { 'aria-label': `GPU/NPU mode of ${n.id}`, title: ACCEL_HINT, 'data-focus-key': n.id + ':accel',
+    onchange: (e) => setAccel(n, e.target.value) },
+  modes.map((m) => h('option', { value: m, selected: m === n.accel }, ACCEL_LABEL[m] || m)));
+  return [sel, n.accel_error ? h('span.cell-sub', { title: n.accel_error }, badge('fell back to CPU', 'warn')) : null];
+}
+
 async function act(n, action) {
   const id = n.id;
   if (action === 'forget') {
@@ -162,6 +186,8 @@ function details(n, fw, online) {
       ['Last seen', ago(n.last_seen)],
       ['Uptime', hb.uptime_sec ? `${Math.round(hb.uptime_sec / 60)} min` : ''],
       ['Load (1 min)', hb.load1 != null ? hb.load1.toFixed(2) : ''],
+      ['GPU / NPU', [ACCEL_LABEL[n.accel] || n.accel || 'CPU', ` (available: ${(n.accel_supported || ['cpu']).map((m) => ACCEL_LABEL[m] || m).join(', ')})`,
+        n.accel_error ? h('div.muted.small', null, n.accel_error) : null]],
       ['Benchmark', n.benchmark ? `${n.benchmark.cpu_gflops.toFixed(1)} GFLOPS, ${n.benchmark.mem_bandwidth_gbps.toFixed(1)} GB/s (${n.benchmark.kind})` : ''],
     ]),
     nodeCharts(n),
@@ -214,6 +240,7 @@ function externalRow(x) {
     h('td', null, models.length ? h('span', null, models[0]) : h('span.muted', null, 'none'),
       models.length > 1 ? h('span.cell-sub', { title: models.join(', ') }, `+${models.length - 1} more`) : null,
       x.last_error ? h('span.cell-sub', { title: x.last_error }, x.last_error.length > 60 ? x.last_error.slice(0, 60) + '…' : x.last_error) : null),
+    h('td', null, '–'),
     h('td.num', null, '–'),
     h('td.num', null, x.ctx_size ? int(x.ctx_size) : '–'),
     h('td.num', null, tps(externalSpeed(x))),
@@ -229,6 +256,7 @@ function externalRow(x) {
 
 const COLS = [{ label: 'Node', title: 'Select a node for details' }, 'Device',
   { label: 'Firmware', title: 'Running build, security patch age and whether a newer build exists (ADR-030)' }, { label: 'Class', title: 'Device class by total RAM / performance tier by measured generation bandwidth (ADR-015)' }, 'State', { label: 'Model', title: 'Served model, runtime state and llama.cpp build' },
+  { label: 'GPU/NPU', title: ACCEL_HINT },
   { label: 'Threads', num: true }, { label: 'Ctx', num: true }, { label: 'Tok/s', num: true, title: 'Measured generation speed (self-test)' },
   { label: 'RAM avail / total', num: true }, { label: 'Temp', num: true }, { label: 'Battery', num: true },
   { label: 'In flight / pinned', num: true, title: 'Requests in flight / sessions pinned by affinity' }, 'Last seen', { label: 'Actions', num: true }];
@@ -264,6 +292,7 @@ export default function nodesView() {
         h('td', null, `${classOf(inv.ram_total_bytes) || '–'}/${n.perf_tier || '?'}`),
         h('td', null, stateCell(n)),
         h('td', null, modelCell(rt)),
+        h('td', null, accelCell(n)),
         h('td.num', null, rt && rt.threads ? rt.threads : '–'),
         h('td.num', null, rt && rt.ctx_size ? int(rt.ctx_size) : '–'),
         h('td.num', null, rt ? tps(rt.gen_tps) : '–'),

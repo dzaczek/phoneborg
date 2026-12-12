@@ -18,6 +18,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("PHONEBORG_FAKE_PRIMA") != "" {
 		fakePrimaWorker()
 	}
+	if mode := os.Getenv("PHONEBORG_FAKE_LLAMA"); mode != "" {
+		fakeLlamaServer(mode)
+	}
 	if os.Getenv("PHONEBORG_FAKE_RPC") != "" {
 		port := ""
 		for i, a := range os.Args {

@@ -165,6 +165,7 @@ func NewServer(reg *Registry, heartbeatInterval time.Duration, gwOpts GatewayOpt
 	if len(gwOpts.Routing.State.Aliases) > 0 {
 		reg.LoadAliases(gwOpts.Routing.State.Aliases)
 	}
+	reg.LoadAccels(gwOpts.Routing.State.Accel)
 	for _, p := range gwOpts.Routing.State.Pools {
 		s.pools.byName[p.Name] = p
 	}

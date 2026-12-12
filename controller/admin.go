@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,6 +81,12 @@ type AdminNode struct {
 	PerfTier   string  `json:"perf_tier"`
 	GenGBps    float64 `json:"gen_gbps,omitempty"`
 	PromptGBps float64 `json:"prompt_gbps,omitempty"`
+	// Accel is the node's GPU/NPU mode ("cpu" when none is set),
+	// AccelSupported the modes it can run (always starts with "cpu") and
+	// AccelError why the set mode is not running (ADR-038).
+	Accel          string   `json:"accel"`
+	AccelSupported []string `json:"accel_supported"`
+	AccelError     string   `json:"accel_error,omitempty"`
 }
 
 // AdminKey is one API key owner as returned by GET /admin/keys.
@@ -171,6 +178,7 @@ func (s *Server) registerAdmin(mux *http.ServeMux) {
 		{"GET /admin/nodes", "nodes_list", s.adminNodes},
 		{"POST /admin/nodes/{id}/drain", "node_drain", s.adminDrain(true)},
 		{"POST /admin/nodes/{id}/undrain", "node_undrain", s.adminDrain(false)},
+		{"POST /admin/nodes/{id}/accel", "node_accel", s.adminSetAccel},
 		{"DELETE /admin/nodes/{id}", "node_forget", s.adminForget},
 		{"GET /admin/keys", "keys_list", s.adminKeys},
 		{"POST /admin/keys", "key_create", s.adminCreateKey},
@@ -281,10 +289,51 @@ func (s *Server) adminNodeList() []AdminNode {
 	for _, n := range nodes {
 		hot := limit > 0 && n.LastHeartbeat != nil && n.LastHeartbeat.TemperatureC != nil && *n.LastHeartbeat.TemperatureC >= limit
 		perf := s.perf.get(n.ID)
-		out = append(out, AdminNode{Node: n, Drained: drained[n.ID], Inflight: inflight[n.ID], PinnedSessions: pins[n.ID], Hot: hot,
-			Class: models.ClassOf(n.Inventory.RAMTotalBytes), PerfTier: models.PerfTierOf(perf.GenGBps), GenGBps: perf.GenGBps, PromptGBps: perf.PromptGBps})
+		an := AdminNode{Node: n, Drained: drained[n.ID], Inflight: inflight[n.ID], PinnedSessions: pins[n.ID], Hot: hot,
+			Class: models.ClassOf(n.Inventory.RAMTotalBytes), PerfTier: models.PerfTierOf(perf.GenGBps), GenGBps: perf.GenGBps, PromptGBps: perf.PromptGBps,
+			Accel: cmp.Or(s.reg.Accel(n.ID), "cpu"), AccelSupported: append([]string{"cpu"}, n.Inventory.Accel...)}
+		if n.LastHeartbeat != nil && n.LastHeartbeat.Runtime != nil {
+			an.AccelError = n.LastHeartbeat.Runtime.AccelError
+		}
+		out = append(out, an)
 	}
 	return out
+}
+
+// adminSetAccel sets a node's GPU/NPU mode (ADR-038): body {"accel": "cpu" |
+// "gpu" | "npu" | "gpu+npu"}. The node reloads its model in that mode.
+func (s *Server) adminSetAccel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var u struct {
+		Accel *string `json:"accel"`
+	}
+	if !decodeStrict(w, r, &u) {
+		return
+	}
+	if u.Accel == nil {
+		httpError(w, http.StatusBadRequest, `body must be {"accel": "cpu" | "gpu" | "npu" | "gpu+npu"}`)
+		return
+	}
+	err := s.reg.SetAccel(id, *u.Accel)
+	if err == nil {
+		err = s.saveRouting()
+	}
+	s.audit(r, "node_accel", err, "node_id", id, "accel", *u.Accel)
+	switch {
+	case errors.Is(err, ErrAccelUnsupported):
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		notFoundOr500(w, err)
+		return
+	}
+	for _, n := range s.adminNodeList() {
+		if n.ID == id {
+			writeJSON(w, http.StatusOK, n)
+			return
+		}
+	}
+	notFoundOr500(w, ErrUnknownNode)
 }
 
 func (s *Server) adminDrain(drain bool) http.HandlerFunc {

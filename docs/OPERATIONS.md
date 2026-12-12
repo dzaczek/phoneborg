@@ -44,6 +44,7 @@ To add phones, see [REAL_PHONES.md](REAL_PHONES.md); for emulated phones,
   - [Web panel](#web-panel)
     - [Screenshots](#screenshots)
   - [Draining a phone for maintenance](#draining-a-phone-for-maintenance)
+  - [GPU and NPU (experimental)](#gpu-and-npu-experimental)
   - [Gateway settings](#gateway-settings)
   - [Usage statistics](#usage-statistics)
   - [Firmware check](#firmware-check)
@@ -1421,6 +1422,39 @@ node are retried elsewhere, so drain first if they should finish.
 
 ![Nodes: class/tier, state badges, model and build, threads, context, measured tok/s, RAM, temperature.](images/panel-nodes.png)
 
+## GPU and NPU (experimental)
+
+By default every phone runs llama.cpp on its CPU. Phones with a Snapdragon
+can also offload the model to the Adreno GPU (OpenCL) and, on Snapdragon 8
+Gen 2 and newer, the Hexagon NPU (ADR-038).
+
+```sh
+make llama-snapdragon            # bin/llama/snapdragon/: llama-server + lib/ (Docker, linux/amd64 image)
+pcprov watch                     # pushes it to phones with Adreno/Hexagon vendor libraries (-accel-dir)
+pbctl nodes                      # inventory.accel lists what each phone can do
+pbctl accel 5f1e2d3c4b5a6978 gpu # cpu | gpu | npu | gpu+npu; the phone reloads its model
+```
+
+In the panel, **Nodes** has a GPU/NPU column: a phone shows only the modes
+its build reported (from `llama-server --list-devices`), and "CPU only"
+otherwise. The mode is kept in routing.json. If the phone cannot start in
+that mode it runs on the CPU and the panel shows **fell back to CPU** with
+the reason (`accel_error`; details in the phone's `runtime.log`).
+
+| Mode | Needs |
+|---|---|
+| `gpu` | Adreno GPU (Snapdragon 6xx/7xx/8xx series); Mali and other GPUs are not supported by llama.cpp's OpenCL backend |
+| `npu` | Hexagon v73 or newer: Snapdragon 8 Gen 2, 8 Gen 3, 8s Gen 3, 8 Elite, 8 Elite Gen 5 |
+| `gpu+npu` | both |
+
+Use Q4_0 or Q8_0 models: the GPU and NPU kernels are written for them, other
+quantizations (Q4_K_M...) partly run on the CPU. Token generation is limited
+by memory bandwidth, which the CPU, GPU and NPU share, so expect the gain
+mostly in prompt processing; compare tok/s in the panel before keeping a
+mode. Big Brain members always use the CPU build. On a Mac with Colima, the
+toolchain image needs Rosetta (`colima start <profile> --vm-type vz
+--vz-rosetta`): under QEMU emulation the Hexagon SDK's `qaic` is killed.
+
 ## Gateway settings
 
 [![Life of a request in the gateway: auth, resolve model (auto, model id, pool, node), optional semantic router, candidate filter, picker (affinity, spill, thermal, spread), forward and stream to the phone's llama-server; errors 401, 403, 404, 400, 502 backends_failed, 503 busy, and one retry elsewhere before the first byte](../assets/diagrams/gateway-routing.png)](../assets/diagrams/src/gateway-routing.svg)
@@ -1739,6 +1773,7 @@ bin/pbctl nodes
 | `pbctl drain <id>` | no new requests; running ones finish (`ext:<name>` for an external node) |
 | `pbctl undrain <id>` | back into rotation |
 | `pbctl forget <id>` | remove a node (it re-registers if still running) |
+| `pbctl accel <id> <mode>` | GPU/NPU mode: `cpu`, `gpu`, `npu` or `gpu+npu`, only modes the node reports (ADR-038) |
 | `pbctl devices` | USB devices and network-adb TV boxes (serial `<ip>:5555`) `pcprov watch` reports: adb state, status (with step/error/hint), linked node, reporting host (ADR-019) |
 | `pbctl devices auto on\|off` | turn automatic provisioning of newly detected devices on or off |
 | `pbctl devices provision <serial>` | request a one-shot provision/retry for one device |

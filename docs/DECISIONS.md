@@ -2288,3 +2288,46 @@ weights as reclaimable file pages, so a phone keeps about twice the
 head RAM. The ring ports bind 127.0.0.1 only (patch in `deploy/prima`), and
 the controller skips head ports still in TIME_WAIT. See
 docs/BENCHMARKS.md#primacpp-vs-rpc.
+
+## ADR-038: Opt-in GPU and NPU per phone (Snapdragon build)
+
+**Status:** accepted, experimental · **Date:** 2026-12-12
+
+**Problem.** Phones run llama.cpp on the CPU only (ADR-005): the static musl
+build cannot load Android's vendor libraries, so the Adreno GPU and the
+Hexagon NPU sit idle. Users ask for them (issue #22).
+
+**Alternatives.** (1) Replace the musl build with an NDK build for every
+phone. (2) Keep the musl CPU build and add one NDK build with the OpenCL
+(Adreno) and Hexagon backends, used per phone when the operator asks for it.
+(3) Pick the backend automatically per phone.
+
+**Trade-offs.** (1) breaks phones whose vendor libraries the NDK build
+cannot load (Tegra TV boxes, emulators) and makes the CPU path depend on
+bionic. (3) cannot know whether the GPU or NPU is faster for a given model:
+token generation is bound by memory bandwidth, which the CPU, GPU and NPU
+share; offload mostly speeds up prompt processing, and only for quantizations
+the backends implement (Q4_0, Q8_0; others partly fall back to the CPU).
+(2) keeps today's behavior as the default and lets the operator measure.
+
+**Decision.** (2). `make llama-snapdragon` builds `bin/llama/snapdragon/`
+(llama-server plus `lib/`) with llama.cpp's Snapdragon preset in Qualcomm's
+toolchain image, for `armv8.2-a+fp16` so it also runs on the Snapdragon
+845/855/865. pcprov pushes it to phones that have `/vendor/lib64/libOpenCL.so`
+or `libcdsprpc.so`. The agent asks the binary which devices work
+(`--list-devices`) and reports the modes in `inventory.accel` (`gpu`, `npu`,
+`gpu+npu`). There is no SoC table: an NPU the Hexagon backend reports as
+"under supported range" (below v73, i.e. older than Snapdragon 8 Gen 2) is
+not offered. The operator sets a node's mode in the panel, with
+`pbctl accel <id> <mode>` or `POST /admin/nodes/{id}/accel`; it is kept in
+routing.json and sent in `DesiredRuntime.accel`. The agent starts
+llama-server with `-ngl 99 --device GPUOpenCL|HTP0|HTP0,GPUOpenCL`; if that
+does not become healthy it runs the CPU build and reports `accel_error`.
+Memory sizing is unchanged (the GPU and NPU use the same RAM).
+
+**Limits.** The NPU path is untested on hardware: no phone in the reference
+cluster has a Snapdragon 8 Gen 2 or newer (the newest is an 8 Gen 1, Hexagon
+v69). A self-test that is slower than the CPU does not trigger the fallback;
+the operator compares tok/s in the panel. Big Brain (RPC, prima) members
+always use the CPU build.
+

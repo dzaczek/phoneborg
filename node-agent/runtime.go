@@ -43,6 +43,10 @@ type RuntimeConfig struct {
 	// the whole GGUF, Rank the ring position. Ready means it listens on Port.
 	Prima bool
 	Rank  proto.PrimaRank
+	// Accel offloads layers to the GPU and/or NPU (ADR-038): ServerBin is then
+	// the Snapdragon build and AccelLib its library directory. "" = CPU.
+	Accel    string
+	AccelLib string
 }
 
 // ModelName is the model identifier clients use: the file name without .gguf.
@@ -107,24 +111,15 @@ func (r *Runtime) runOnce(ctx context.Context) error {
 		return r.runPrima(ctx)
 	}
 	slots := max(r.cfg.Slots, 1)
-	// llama-server's -c/--ctx-size is the TOTAL context across all -np
-	// slots (each slot gets ctx-size/n_parallel), not the per-slot size, so
-	// the agent multiplies CtxSize (per slot) by the slot count here.
-	args := []string{
-		"-m", r.cfg.ModelPath, "-a", ModelName(r.cfg.ModelPath),
-		"-t", strconv.Itoa(r.cfg.Threads), "-c", strconv.Itoa(r.cfg.CtxSize * slots), "-np", strconv.Itoa(slots),
-		"--host", "127.0.0.1", "--port", strconv.Itoa(r.cfg.Port),
-	}
-	if r.cfg.KVType == "q8_0" {
-		// q8_0 V-cache quantization requires flash attention.
-		args = append(args, "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on")
-	}
 	logf, err := os.OpenFile("runtime.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
 	defer logf.Close()
-	cmd := exec.CommandContext(ctx, r.cfg.ServerBin, args...)
+	cmd := exec.CommandContext(ctx, r.cfg.ServerBin, serverArgs(r.cfg)...)
+	if r.cfg.Accel != "" {
+		cmd.Env = accelEnv(r.cfg.AccelLib)
+	}
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
@@ -136,11 +131,29 @@ func (r *Runtime) runOnce(ctx context.Context) error {
 	_ = os.WriteFile(runtimePidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
 	defer os.Remove(runtimePidFile)
 	r.log.Info("llama-server started", "pid", cmd.Process.Pid, "model", ModelName(r.cfg.ModelPath),
-		"port", r.cfg.Port, "ctx_size", r.cfg.CtxSize, "slots", slots, "kv_type", r.cfg.KVType)
+		"port", r.cfg.Port, "ctx_size", r.cfg.CtxSize, "slots", slots, "kv_type", r.cfg.KVType, "accel", r.cfg.Accel)
 	selfTestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go r.waitReadyThenSelfTest(selfTestCtx)
 	return cmd.Wait()
+}
+
+// serverArgs is llama-server's command line for cfg.
+func serverArgs(cfg RuntimeConfig) []string {
+	slots := max(cfg.Slots, 1)
+	// llama-server's -c/--ctx-size is the TOTAL context across all -np
+	// slots (each slot gets ctx-size/n_parallel), not the per-slot size, so
+	// the agent multiplies CtxSize (per slot) by the slot count here.
+	args := []string{
+		"-m", cfg.ModelPath, "-a", ModelName(cfg.ModelPath),
+		"-t", strconv.Itoa(cfg.Threads), "-c", strconv.Itoa(cfg.CtxSize * slots), "-np", strconv.Itoa(slots),
+		"--host", "127.0.0.1", "--port", strconv.Itoa(cfg.Port),
+	}
+	if cfg.KVType == "q8_0" {
+		// q8_0 V-cache quantization requires flash attention.
+		args = append(args, "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on")
+	}
+	return append(args, accelArgs(cfg.Accel)...)
 }
 
 // runRPC runs ggml-rpc-server once (Big Brain, ADR-034). -c caches tensors
@@ -221,6 +234,9 @@ func (r *Runtime) Status(ctx context.Context) *proto.RuntimeStatus {
 	engine := "llama.cpp"
 	if r.cfg.Variant != "" {
 		engine = "llama.cpp/" + r.cfg.Variant
+	}
+	if r.cfg.Accel != "" {
+		engine = "llama.cpp/snapdragon+" + r.cfg.Accel
 	}
 	st := &proto.RuntimeStatus{
 		Engine:        engine,

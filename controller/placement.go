@@ -345,7 +345,7 @@ func (s *Server) desired(nodeID string) *proto.DesiredRuntime {
 	}
 	return &proto.DesiredRuntime{ModelID: m.ID, URL: PathModelFiles + m.ID, SHA256: m.SHA256, SizeBytes: m.SizeBytes,
 		ResidentBytes: m.ResidentBytes, CtxSize: a.CtxSize, Slots: a.Slots, KVType: a.KVType,
-		Layers: m.Layers, KVHeads: m.KVHeads, HeadDim: m.HeadDim}
+		Layers: m.Layers, KVHeads: m.KVHeads, HeadDim: m.HeadDim, Accel: s.reg.Accel(nodeID)}
 }
 
 // nodesServing counts ACTIVE nodes whose runtime is ready, by model.
