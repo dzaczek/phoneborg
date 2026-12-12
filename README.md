@@ -2,7 +2,7 @@
   <img src="assets/diagrams/wordmark.png" alt="PhoneBorg banner: 'Resistance is futile. Your Android will be assimilated.' Four phones with the collective's grid on their screens and a fifth still being assimilated hang on a USB bus into a cube labelled the collective: host, one endpoint. A TV box joins the cube over a dashed 'network adb' line, and a faint kitchen appliance in the far corner is marked 'scanning…'" width="820">
 </p>
 
-<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a></p>
+<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.pl.md">Polski</a></p>
 
 <p align="center">
   <a href="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml"><img src="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
