@@ -2,7 +2,7 @@
   <img src="assets/diagrams/wordmark.png" alt="PhoneBorg のバナー：「抵抗は無意味だ。お前の Android は同化される。」集合体のグリッドを画面に映した 4 台のスマートフォンと、同化中の 5 台目が USB バスにぶら下がり、「the collective: host, one endpoint」と書かれたキューブにつながっている。TV ボックスは破線の「network adb」の線でキューブに加わり、奥の隅にうっすら見えるキッチン家電には「scanning…」の印が付いている" width="820">
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>日本語</b></p>
+<p align="center"><a href="README.md">English</a> · <b>日本語</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.pl.md">Polski</a></p>
 
 <p align="center">
   <a href="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml"><img src="https://github.com/dzaczek/phoneborg/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
