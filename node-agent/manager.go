@@ -303,7 +303,7 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 	}
 
 	budget := m.budgetBytes()
-	plan, err := PlanMemory(SizingRequest{
+	sizing := SizingRequest{
 		FileSizeBytes: fi.Size(),
 		ResidentBytes: d.ResidentBytes,
 		Shape:         ModelShape{Layers: d.Layers, KVHeads: d.KVHeads, HeadDim: d.HeadDim},
@@ -311,7 +311,14 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 		Slots:         d.Slots,
 		KVType:        d.KVType,
 		BudgetBytes:   budget,
-	})
+	}
+	plan, runAccel, noRoomForAccel, err := planRuntime(sizing, d.Accel)
+	run := d
+	if runAccel != d.Accel {
+		cpu := *d
+		cpu.Accel = runAccel
+		run = &cpu
+	}
 	if err != nil {
 		if m.serving(d.ModelID) {
 			// The model is already running (e.g. started by pcprov -model) and
@@ -334,12 +341,15 @@ func (m *Manager) reconcile(ctx context.Context, d *proto.DesiredRuntime) {
 	m.mu.Unlock()
 
 	m.setSubState("loading")
-	if err := m.load(ctx, dest, d, plan); err != nil {
+	if err := m.load(ctx, dest, run, plan); err != nil {
 		m.fail(d, err, log)
 		return
 	}
 
 	m.mu.Lock()
+	if noRoomForAccel != "" {
+		m.accelErr = noRoomForAccel
+	}
 	m.lastApplied, m.lastErr = d, ""
 	m.resetBackoffLocked()
 	m.mu.Unlock()
