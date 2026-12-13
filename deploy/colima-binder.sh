@@ -8,8 +8,15 @@ load='
   set -e
   if ! lsmod | grep -q binder_linux; then
     if ! modinfo binder_linux >/dev/null 2>&1; then
-      sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+      if grep -q "^ID=ubuntu" /etc/os-release 2>/dev/null; then
+        sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+      else
+        echo "binder_linux is not in this kernel ($(uname -r)). Debian: the cloud kernel lacks it;" >&2
+        echo "sudo apt install linux-image-amd64 (or -arm64), reboot into it, run this again." >&2
+        echo "Other distributions: install a kernel or module package with binder_linux." >&2
+        exit 1
+      fi
     fi
     sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
   fi
@@ -20,8 +27,8 @@ load='
 if command -v colima >/dev/null 2>&1; then
   colima ssh -- sh -c "$load"
 elif [ "$(uname -s)" = Linux ]; then
-  # apt-get is only used when the module is missing (Debian/Ubuntu package
-  # name); elsewhere install your distribution's binder module first.
+  # Only Ubuntu gets the module installed for it (linux-modules-extra);
+  # elsewhere the script says what to install.
   sh -c "$load"
 else
   echo "colima-binder.sh: needs colima (macOS) or a Linux host" >&2

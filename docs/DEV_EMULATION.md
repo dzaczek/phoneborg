@@ -27,8 +27,9 @@ sh deploy/colima-binder.sh                   # binder driver for redroid; re-run
 
 Docker with the compose and buildx plugins, and the binder driver in the
 host kernel (redroid needs it). `deploy/colima-binder.sh` loads it when
-colima is not installed; on Debian/Ubuntu it installs
-`linux-modules-extra-$(uname -r)` if the module is missing (other
+colima is not installed. If the module is missing, on Ubuntu it installs
+`linux-modules-extra-$(uname -r)`; Debian's cloud kernel has no binder, so
+install `linux-image-amd64` (or `-arm64`) and reboot into it first (other
 distributions: install their binder module first):
 
 ```sh
