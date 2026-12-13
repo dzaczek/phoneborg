@@ -457,6 +457,14 @@ Settings, as environment variables before `bash` or the script:
 | `LLAMA_FROM` | build with Docker | a `bin/llama` directory built elsewhere, local or `user@host:path` (rsync), e.g. from a Mac: skips Docker and QEMU |
 | `PHONEBORG_DIR` | see [macOS](#macos) | macOS: the checkout to build and run from |
 | `AUTOSTART=0` | on | macOS: the agents run now but do not start at login or restart when they stop, see [macOS](#macos) |
+| `BRANCH` | `main` | the branch to clone and to take `doctor.sh` from, e.g. to try a pull request's branch before it is merged |
+
+Through `curl`, the variables go before `bash`, which is what reads them;
+take the script itself from the same branch:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/<branch>/deploy/install.sh | BRANCH=<branch> bash -s -- host
+```
 
 Example for a VM on an x86-64 server, with llama.cpp built on a Mac:
 

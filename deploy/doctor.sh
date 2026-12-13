@@ -137,6 +137,7 @@ plugin_fix() {
 doctor() {
 	local kinds="" dev=${DEV:-0} docker_ok=0 need_go=1 need_adb=1 need_build=0 need_docker=0 need_compose=0
 	local gomod want have minor fix st missing s label plist at units upfix id out serial state phones=0 su="" llama_missing="" adb_was where
+	local gopath="" mode=host
 
 	if [ "$LAYOUT" = installer ]; then
 		case $OS in
@@ -157,7 +158,14 @@ doctor() {
 		[ -x "$APP/bin/llama/$s/llama-server" ] || llama_missing="$llama_missing $s"
 	done
 	[ -z "$llama_missing" ] || need_build=1
-	[ "$OS" = macos ] || PATH=$PATH:/usr/local/go/bin
+	[ "$kinds" != " docker" ] || mode=docker
+	# Go in /usr/local/go is on PATH only in login shells (~/.profile): the
+	# fixes that run go say so.
+	if [ "$OS" != macos ]; then
+		# shellcheck disable=SC2016 # expands where the fix is pasted
+		command -v go >/dev/null || [ ! -x /usr/local/go/bin/go ] || gopath='PATH=$PATH:/usr/local/go/bin '
+		PATH=$PATH:/usr/local/go/bin
+	fi
 
 	if command -v docker >/dev/null; then
 		if docker info >/dev/null 2>&1; then
@@ -186,7 +194,7 @@ doctor() {
 	*) warn system "$OS_NAME, $ARCH: the installer installs packages only on Debian, Ubuntu and macOS" "deploy/install.sh host prints the packages for this system" ;;
 	esac
 
-	# Go, against go.mod.
+	# Go, against go.mod. The Docker install builds in containers.
 	gomod=$(sed -nE 's/^go ([0-9.]+).*/\1/p' "$APP/go.mod" 2>/dev/null)
 	gomod=${gomod:-1.25.0}
 	want=$(echo "$gomod" | cut -d. -f2)
@@ -196,7 +204,9 @@ doctor() {
 	fix=$(by_os "brew install go || brew upgrade go" \
 		"sudo rm -rf /usr/local/go && curl -fsSL https://go.dev/dl/go$GO_VERSION.linux-$s.tar.gz | sudo tar -C /usr/local -xz" \
 		"install Go $gomod or newer: https://go.dev/dl/")
-	if [ -z "$have" ]; then
+	if [ "$need_go" = 0 ]; then
+		:
+	elif [ -z "$have" ]; then
 		bad $need_go go "not found (go.mod wants $gomod)" "$fix"
 	elif [ "${minor:-0}" -lt "$want" ]; then
 		bad $need_go go "$have is older than go.mod's $gomod" "$fix"
@@ -213,9 +223,15 @@ doctor() {
 
 	# Docker: builds llama.cpp, runs the Docker install and the emulated phones.
 	if ! command -v docker >/dev/null; then
+		# Debian, Ubuntu: Docker's packages, as install.sh installs them.
+		fix=
+		if [ "$OS" = debian ]; then
+			# shellcheck source=/dev/null
+			fix=$(. /etc/os-release && echo "sudo install -m 0755 -d /etc/apt/keyrings && sudo curl -fsSL https://download.docker.com/linux/$ID/gpg -o /etc/apt/keyrings/docker.asc && echo 'deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable' | sudo tee /etc/apt/sources.list.d/docker.list && sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin && sudo usermod -aG docker $USER")
+		fi
 		bad $need_docker docker "not installed (builds llama.cpp; runs docker mode and the emulated phones)" \
 			"$(by_os "brew install docker colima && colima start --cpu 4 --memory 6" \
-				"deploy/install.sh docker installs it from Docker's repository" \
+				"$fix" \
 				"install Docker Engine with the buildx and compose plugins: https://docs.docker.com/engine/install/")"
 	else
 		if [ "$docker_ok" = 1 ]; then
@@ -286,10 +302,15 @@ doctor() {
 		for s in controller pcprov pbctl node-agent-android-arm64; do
 			[ -x "$APP/bin/$s" ] || missing="$missing $s"
 		done
-		if [ -z "$missing" ]; then ok binaries "bin/controller, pcprov, pbctl, node-agent-android-arm64"; else fail binaries "missing in $APP/bin:$missing" "make -C $APP agent pcprov controller pbctl"; fi
+		if [ -z "$missing" ]; then ok binaries "bin/controller, pcprov, pbctl, node-agent-android-arm64"; else fail binaries "missing in $APP/bin:$missing" "${gopath}make -C $APP agent pcprov controller pbctl"; fi
 	fi
 	if [ -n "$llama_missing" ]; then
-		fail llama "missing in bin/llama:$llama_missing" "${su}make -C $APP llama-all (or LLAMA_FROM=<dir|user@host:path> deploy/install.sh host)"
+		if [ "$LAYOUT" = installer ]; then
+			fix="${su}make -C $APP llama-all (needs Docker with buildx), or LLAMA_FROM=<dir|user@host:path> $APP/deploy/install.sh $mode"
+		else
+			fix="${su}make -C $APP llama-all (needs Docker with buildx), or copy a bin/llama directory built elsewhere to $APP/bin/llama"
+		fi
+		fail llama "missing in bin/llama:$llama_missing" "$fix"
 	elif command -v file >/dev/null && ! file -L "$APP/bin/llama/armv8-a/llama-server" | grep -q aarch64; then
 		fail llama "bin/llama is not arm64" "rm -rf $APP/bin/llama && ${su}make -C $APP llama-all"
 	else
@@ -344,7 +365,9 @@ doctor() {
 		[ ! -e /etc/systemd/system/grafana-server.service.d/phoneborg.conf ] || units="$units prometheus grafana-server"
 		for s in $units; do
 			st=$(systemctl is-active "$s" 2>/dev/null)
-			if [ "$st" = active ]; then ok "$s" "systemd service active"; else fail "$s" "systemd service ${st:-unknown}" "sudo systemctl restart $s; journalctl -u $s -n 50"; fi
+			# pcprov Requires= the controller: restart them together.
+			case $s in phoneborg-*) fix="sudo systemctl restart phoneborg-controller phoneborg-pcprov" ;; *) fix="sudo systemctl restart $s" ;; esac
+			if [ "$st" = active ]; then ok "$s" "systemd service active"; else fail "$s" "systemd service ${st:-unknown}" "$fix; journalctl -u $s -n 50"; fi
 		done
 		grep -q -- -admin-token-file /etc/systemd/system/phoneborg-pcprov.service 2>/dev/null ||
 			warn pcprov "runs without -admin-token-file: the panel's Devices view stays empty" "add -admin-token-file $TOKEN to ExecStart in /etc/systemd/system/phoneborg-pcprov.service, then sudo systemctl daemon-reload && sudo systemctl restart phoneborg-pcprov"

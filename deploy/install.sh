@@ -27,11 +27,14 @@
 #                        else ~/phoneborg, cloned)
 #   AUTOSTART=0          macOS: the agents run now but do not start at login or restart
 #                        when they stop (switch later: install.sh autostart on|off)
+#   BRANCH=<branch>      the branch to clone and take doctor.sh from (default main); give
+#                        it to bash: curl ... | BRANCH=<branch> bash -s -- host
 set -euo pipefail
 
 MODE=${1:-}
 REPO=${REPO:-https://github.com/dzaczek/phoneborg}
-DOCTOR_URL=https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/doctor.sh
+BRANCH=${BRANCH:-main}
+DOCTOR_URL=https://raw.githubusercontent.com/dzaczek/phoneborg/$BRANCH/deploy/doctor.sh
 GO_VERSION=${GO_VERSION:-1.27.1}
 MODEL=qwen2.5-0.5b-instruct-q4_k_m.gguf
 MODEL_URL=https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/$MODEL
@@ -127,7 +130,7 @@ get_code() {
 	elif [ -e "$APP" ]; then
 		die "$APP exists but is not a git checkout"
 	else
-		git clone "$REPO" "$APP"
+		git clone -b "$BRANCH" "$REPO" "$APP"
 	fi
 }
 
@@ -385,7 +388,9 @@ esac
 # ---- Debian and Ubuntu.
 
 HOST_IP=${HOST_IP:-$(hostname -I | awk '{print $1}')}
-sudo -v
+# Not sudo -v: with a NOPASSWD rule and a locked password (cloud images)
+# it still asks for the password.
+sudo true
 
 # The two modes share ports and the phones' adb server: only one may run.
 if [ "$MODE" = docker ]; then
