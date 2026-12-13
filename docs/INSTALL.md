@@ -431,9 +431,10 @@ sudo rm -rf /srv/phoneborg            # everything, models included
 ## Installer
 
 [`deploy/install.sh`](../deploy/install.sh) does steps 1 to 12 in one go
-on Debian or Ubuntu, on a PC, a NUC or a VM with USB passthrough. Run it
-as the normal user whose adb key the phones accept, not as root; it asks
-for sudo where it needs it:
+on Debian or Ubuntu, on a PC, a NUC or a VM with USB passthrough. It also
+installs on [macOS](#macos); [`deploy/doctor.sh`](#doctor) checks any
+system. Run it as the normal user whose adb key the phones
+accept, not as root; it asks for sudo where it needs it:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/install.sh | bash -s -- host
@@ -454,6 +455,16 @@ Settings, as environment variables before `bash` or the script:
 | `HOST_IP` | the host's first address | the address you open the panel at (for Grafana's links) |
 | `GRAFANA=0` | Grafana on | skip Prometheus and Grafana |
 | `LLAMA_FROM` | build with Docker | a `bin/llama` directory built elsewhere, local or `user@host:path` (rsync), e.g. from a Mac: skips Docker and QEMU |
+| `PHONEBORG_DIR` | see [macOS](#macos) | macOS: the checkout to build and run from |
+| `AUTOSTART=0` | on | macOS: the agents run now but do not start at login or restart when they stop, see [macOS](#macos) |
+| `BRANCH` | `main` | the branch to clone and to take `doctor.sh` from, e.g. to try a pull request's branch before it is merged |
+
+Through `curl`, the variables go before `bash`, which is what reads them;
+take the script itself from the same branch:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/<branch>/deploy/install.sh | BRANCH=<branch> bash -s -- host
+```
 
 Example for a VM on an x86-64 server, with llama.cpp built on a Mac:
 
@@ -479,6 +490,140 @@ Afterwards:
 pbctl nodes                          # no token or PATH setup needed
 journalctl -u phoneborg-pcprov -f    # provisioning as phones are plugged in
 ```
+
+### macOS
+
+On a Mac (Apple Silicon or Intel) the same command installs with
+[Homebrew](https://brew.sh) and runs the cluster as your user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/install.sh | bash -s -- host
+```
+
+It needs Homebrew and the Xcode command line tools (`xcode-select
+--install`), and stops with the command to install them if they are
+missing. Then it:
+
+- installs `go` and `android-platform-tools` with Homebrew, if missing or
+  too old;
+- uses the checkout the script is in (and leaves its git state alone), or
+  else clones to `~/phoneborg` and pulls it on later runs; `PHONEBORG_DIR`
+  picks another;
+- builds llama.cpp with Docker, unless `bin/llama` is there or
+  `LLAMA_FROM` is set. It uses the Docker that runs (Docker Desktop or
+  colima), starts colima if it is stopped, or installs colima (with
+  podman installed but not reachable by `docker`, it stops instead and
+  prints how to point `docker` at podman). Homebrew's
+  `docker-buildx` and `docker-compose` are not found by the `docker` CLI
+  on their own: it links them into `~/.docker/cli-plugins/`, and installs
+  `docker-credential-helper` if `~/.docker/config.json` asks for
+  `osxkeychain`. On Intel it registers QEMU for the arm64 build;
+- builds the binaries in the checkout (`make agent pcprov controller
+  pbctl`, without the tests), downloads the bootstrap model to `state/models/`
+  and writes the admin token to `~/.config/phoneborg/admin-token`;
+- runs the controller and the provisioner as launchd agents,
+  `~/Library/LaunchAgents/phoneborg.controller.plist` and
+  `phoneborg.pcprov.plist`: they start at login and restart if they stop,
+  like the systemd services on Linux (with `AUTOSTART=0`: they run now,
+  but not after the next login, and are not restarted). Logs are in
+  `~/Library/Logs/phoneborg/`. There is no Grafana and no `docker` mode
+  on macOS: Docker on a Mac cannot pass USB phones to containers.
+
+Nothing it does on a Mac asks for a password, so it also runs over ssh
+without a terminal. `brew install` runs Homebrew's own auto-update and,
+now and then, `brew cleanup`; to skip both, put
+`HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1` before `bash`.
+
+The controller listens on all interfaces: `:18080` (panel and API) and
+`:11434` (the Ollama-compatible API), so the panel is reachable from the
+LAN; the API asks networks outside `LAN` for an API key. With the macOS
+firewall on, macOS may ask once, on the Mac's screen, whether
+`controller` may accept incoming connections (it is not signed with a
+Developer ID); connections from the Mac itself work either way.
+
+To change later whether the agents start at login, without reinstalling:
+
+```sh
+deploy/install.sh autostart off   # run now, but not at login, not restarted
+deploy/install.sh autostart on    # start at login and restart if they stop
+```
+
+It sets `RunAtLoad` and `KeepAlive` in both plists and reloads the agents
+(a short restart); running agents keep running. A later install keeps
+the setting unless you give `AUTOSTART` again.
+
+Running it again rebuilds and restarts the agents and keeps the token,
+the model and the plist files. After editing a plist, reload it:
+
+```sh
+launchctl bootout gui/$(id -u)/phoneborg.pcprov
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/phoneborg.pcprov.plist
+```
+
+`pbctl` needs the token: `bin/pbctl -token-file ~/.config/phoneborg/admin-token nodes`.
+To stop and remove:
+
+```sh
+launchctl bootout gui/$(id -u)/phoneborg.pcprov
+launchctl bootout gui/$(id -u)/phoneborg.controller
+rm ~/Library/LaunchAgents/phoneborg.{controller,pcprov}.plist
+```
+
+### Other Linux distributions
+
+On a system without `apt-get` (Fedora, Arch, openSUSE, ...), `host` and
+`docker` stop and print the packages to install with that system's
+package manager. Then do the steps above from step 3 by hand: the service
+files in [`deploy/host/`](../deploy/host/) and
+[`docker-compose.linux.yml`](../deploy/docker-compose.linux.yml) are the
+same on any systemd distribution. `deploy/doctor.sh` works everywhere.
+
+### Doctor
+
+```sh
+deploy/doctor.sh
+curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/doctor.sh | bash
+```
+
+`deploy/install.sh doctor` does the same. It checks what the cluster
+needs and prints one line per check, `OK`, `WARN` or `FAIL`, with the
+command that fixes it. It changes nothing: it does not start or stop
+Docker, colima, containers or services. It exits with 1 if a check
+fails, so it also works in scripts. The installer runs it at the end,
+from the checkout it installed.
+
+It checks one of two layouts and names it on its first line:
+
+| Layout | When | Where it looks |
+|---|---|---|
+| `installer` | Linux: the checkout is `/srv/phoneborg/app`. macOS: the launchd agents run this checkout | Linux: `/srv/phoneborg` (models in `state/models/`, `admin-token`), the systemd services or containers. macOS: `state/models/` in the checkout, `~/.config/phoneborg/admin-token`, the agents |
+| `clone` | any other checkout, as in [QUICKSTART.md](QUICKSTART.md) | `bin/` and `models/` in the clone, `~/.config/phoneborg/admin-token`; the controller started by hand |
+
+The checkout is `PHONEBORG_DIR` if set, else the one the script is in,
+else the current directory if it is a checkout (so the `curl` line works
+from inside a clone), else `/srv/phoneborg/app` on Linux, else
+`~/phoneborg`. `DEV=1` also checks the emulated phones
+([DEV_EMULATION.md](DEV_EMULATION.md)).
+
+| Check | What it looks at |
+|---|---|
+| `system` | OS and CPU architecture |
+| `go` | `go` against the version in `go.mod` |
+| `adb` | `adb` installed |
+| `docker`, `colima`, `buildx`, `compose` | the Docker daemon answers; colima runs (macOS); the buildx and compose plugins work. A FAIL only where they are needed: llama.cpp not built yet, the Docker install, the emulated phones |
+| `docker-creds` | macOS: `~/.docker/config.json` names a credential helper that is not installed |
+| `qemu` | x86-64 only, while llama.cpp is not built: arm64 emulation registered |
+| `code`, `binaries`, `llama` | the checkout, `bin/`, the three arm64 variants in `bin/llama/` |
+| `model`, `token` | the bootstrap model; the admin token, and that only you can read it |
+| services | `installer` layout: systemd services (host install), containers (Docker install) or launchd agents (macOS, and whether they start at login); that pcprov runs with `-admin-token-file`, without which the panel's Devices view stays empty |
+| `dev ...`, `binder` | with `DEV=1` or when the emulated phones' containers exist: `phone-low`, `phone-mid`, `controller`, and the binder module |
+| `healthz` | the controller answers on `127.0.0.1:18080` |
+| `phone` | every device `adb devices` lists: `device`, `unauthorized`, `offline` or `no permissions` |
+
+With the Docker install it asks the adb server in the pcprov container,
+never a host one, which would take the phones from the container.
+Elsewhere it runs `adb devices`; if no adb server was running, it stops
+the one that started again.
 
 ## Docker
 
