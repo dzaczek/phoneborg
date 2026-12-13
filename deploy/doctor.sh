@@ -86,6 +86,9 @@ elif [ "$APP" -ef /srv/phoneborg/app ]; then
 fi
 # How the controller is started by hand (docs/QUICKSTART.md).
 BY_HAND="cd $APP && bin/controller -admin-token-file $TOKEN -state-dir state"
+# The installer, by absolute path; without a checkout, from GitHub.
+INSTALL="$APP/deploy/install.sh"
+[ -f "$INSTALL" ] || INSTALL="curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/install.sh | bash -s --"
 
 FAILS=0
 DK_SUDO=0
@@ -136,7 +139,7 @@ plugin_fix() {
 
 doctor() {
 	local kinds="" dev=${DEV:-0} docker_ok=0 need_go=1 need_adb=1 need_build=0 need_docker=0 need_compose=0
-	local gomod want have minor fix st missing s label plist at units upfix id out serial state phones=0 su="" llama_missing="" adb_was where
+	local gomod want have minor fix st missing s label plist at units upfix id out serial state phones=0 su="" llama_missing="" adb_was where asked
 	local gopath="" mode=host
 
 	if [ "$LAYOUT" = installer ]; then
@@ -191,7 +194,7 @@ doctor() {
 
 	case $OS in
 	macos | debian) ok system "$OS_NAME, $ARCH" ;;
-	*) warn system "$OS_NAME, $ARCH: the installer installs packages only on Debian, Ubuntu and macOS" "deploy/install.sh host prints the packages for this system" ;;
+	*) warn system "$OS_NAME, $ARCH: the installer installs packages only on Debian, Ubuntu and macOS" "$INSTALL host prints the packages for this system" ;;
 	esac
 
 	# Go, against go.mod. The Docker install builds in containers.
@@ -236,7 +239,14 @@ doctor() {
 	else
 		if [ "$docker_ok" = 1 ]; then
 			ok docker "daemon $(dk version --format '{{.Server.Version}}' 2>/dev/null) reachable (context $(docker context show 2>/dev/null))"
-			[ "$DK_SUDO" = 0 ] || warn docker-group "Docker works only with sudo for $USER" "sudo usermod -aG docker $USER, then log out and in"
+			if [ "$DK_SUDO" = 0 ]; then
+				:
+			elif id -nG "$USER" | grep -qw docker && ! id -nG | grep -qw docker; then
+				# In the group, but this login session predates it.
+				warn docker-group "Docker works only with sudo in this session: $USER joined the docker group after logging in" "log out and in (or newgrp docker)"
+			else
+				warn docker-group "Docker works only with sudo for $USER" "sudo usermod -aG docker $USER, then log out and in"
+			fi
 		elif [ "$OS" = macos ]; then
 			if command -v colima >/dev/null; then fix="colima start"; elif [ -d /Applications/Docker.app ]; then fix="open -a Docker"; else fix="brew install colima && colima start --cpu 4 --memory 6"; fi
 			bad $need_docker docker "daemon not reachable" "$fix"
@@ -293,7 +303,7 @@ doctor() {
 	if [ -f "$APP/go.mod" ]; then
 		ok code "$APP"
 	elif [ "$LAYOUT" = installer ]; then
-		fail code "no checkout at $APP" "deploy/install.sh host"
+		fail code "no checkout at $APP" "$INSTALL $mode"
 	else
 		fail code "no checkout at $APP" "git clone https://github.com/dzaczek/phoneborg $APP (or set PHONEBORG_DIR to your clone)"
 	fi
@@ -339,7 +349,7 @@ doctor() {
 			label=phoneborg.$s
 			plist=$AGENTS/$label.plist
 			if [ ! -e "$plist" ]; then
-				warn "$s" "no launchd agent (fine if you start it by hand)" "deploy/install.sh host"
+				warn "$s" "no launchd agent (fine if you start it by hand)" "$INSTALL host"
 				continue
 			fi
 			if [ "$(plutil -extract RunAtLoad raw -o - "$plist" 2>/dev/null)" = true ]; then
@@ -413,10 +423,10 @@ doctor() {
 		ok healthz "controller answers on http://127.0.0.1:18080"
 	else
 		case $kinds in
-		*launchd*) fix="tail -50 $LOGS/controller.log" && [ -e "$AGENTS/phoneborg.controller.plist" ] || fix="deploy/install.sh host" ;;
+		*launchd*) fix="tail -50 $LOGS/controller.log" && [ -e "$AGENTS/phoneborg.controller.plist" ] || fix="$INSTALL host" ;;
 		*systemd*) fix="journalctl -u phoneborg-controller -n 50" ;;
 		*docker*) fix="sudo ${COMPOSE[*]} logs controller" ;;
-		*) if [ "$LAYOUT" = clone ]; then fix="start it: $BY_HAND"; else fix="deploy/install.sh host"; fi ;;
+		*) if [ "$LAYOUT" = clone ]; then fix="start it: $BY_HAND"; else fix="$INSTALL $mode"; fi ;;
 		esac
 		fail healthz "no controller on http://127.0.0.1:18080" "$fix"
 	fi
@@ -424,10 +434,14 @@ doctor() {
 	# Phones, from the adb server pcprov uses. With the Docker install that
 	# is the container's: a host adb server would take the phones from it.
 	out=
+	asked=1
 	case $kinds in
 	*docker*)
 		id=$([ "$docker_ok" = 1 ] && container phoneborg-linux pcprov '{{if eq .State "running"}}{{.ID}}{{end}}')
-		if [ -n "$id" ]; then out=$(dk exec "$id" adb devices 2>/dev/null); else warn phones "pcprov container not running: not asking adb"; fi
+		if [ -n "$id" ]; then out=$(dk exec "$id" adb devices 2>/dev/null); else
+			warn phones "pcprov container not running: not asking adb"
+			asked=0
+		fi
 		;;
 	*)
 		if command -v adb >/dev/null; then
@@ -449,7 +463,7 @@ doctor() {
 		*) warn phone "$serial $state" "boot it into Android" ;;
 		esac
 	done <<<"$(echo "$out" | sed 1d)"
-	if [ "$phones" = 0 ] && { command -v adb >/dev/null || [ -n "$out" ]; }; then
+	if [ "$phones" = 0 ] && [ "$asked" = 1 ] && { command -v adb >/dev/null || [ -n "$out" ]; }; then
 		warn phone "no phones seen by adb" "plug one in with USB debugging on (charge-only cables do not work)"
 	fi
 
