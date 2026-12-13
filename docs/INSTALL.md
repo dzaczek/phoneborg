@@ -432,8 +432,8 @@ sudo rm -rf /srv/phoneborg            # everything, models included
 
 [`deploy/install.sh`](../deploy/install.sh) does steps 1 to 12 in one go
 on Debian or Ubuntu, on a PC, a NUC or a VM with USB passthrough. It also
-installs on [macOS](#macos) and checks any system with
-[`doctor`](#doctor). Run it as the normal user whose adb key the phones
+installs on [macOS](#macos); [`deploy/doctor.sh`](#doctor) checks any
+system. Run it as the normal user whose adb key the phones
 accept, not as root; it asks for sudo where it needs it:
 
 ```sh
@@ -456,7 +456,7 @@ Settings, as environment variables before `bash` or the script:
 | `GRAFANA=0` | Grafana on | skip Prometheus and Grafana |
 | `LLAMA_FROM` | build with Docker | a `bin/llama` directory built elsewhere, local or `user@host:path` (rsync), e.g. from a Mac: skips Docker and QEMU |
 | `PHONEBORG_DIR` | see [macOS](#macos) | macOS: the checkout to build and run from |
-| `DEV=1` | off | `doctor`: also check the emulated phones ([DEV_EMULATION.md](DEV_EMULATION.md)) |
+| `AUTOSTART=0` | on | macOS: the agents run now but do not start at login or restart when they stop, see [macOS](#macos) |
 
 Example for a VM on an x86-64 server, with llama.cpp built on a Mac:
 
@@ -514,9 +514,21 @@ missing. Then it:
 - runs the controller and the provisioner as launchd agents,
   `~/Library/LaunchAgents/phoneborg.controller.plist` and
   `phoneborg.pcprov.plist`: they start at login and restart if they stop,
-  like the systemd services on Linux. Logs are in
+  like the systemd services on Linux (with `AUTOSTART=0`: they run now,
+  but not after the next login, and are not restarted). Logs are in
   `~/Library/Logs/phoneborg/`. There is no Grafana and no `docker` mode
   on macOS: Docker on a Mac cannot pass USB phones to containers.
+
+To change later whether the agents start at login, without reinstalling:
+
+```sh
+deploy/install.sh autostart off   # run now, but not at login, not restarted
+deploy/install.sh autostart on    # start at login and restart if they stop
+```
+
+It sets `RunAtLoad` and `KeepAlive` in both plists and reloads the agents
+(a short restart); running agents keep running. A later install keeps
+the setting unless you give `AUTOSTART` again.
 
 Running it again rebuilds and restarts the agents and keeps the token,
 the model and the plist files. After editing a plist, reload it:
@@ -542,20 +554,34 @@ On a system without `apt-get` (Fedora, Arch, openSUSE, ...), `host` and
 package manager. Then do the steps above from step 3 by hand: the service
 files in [`deploy/host/`](../deploy/host/) and
 [`docker-compose.linux.yml`](../deploy/docker-compose.linux.yml) are the
-same on any systemd distribution. `doctor` works everywhere.
+same on any systemd distribution. `deploy/doctor.sh` works everywhere.
 
 ### Doctor
 
 ```sh
-deploy/install.sh doctor
-curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/install.sh | bash -s -- doctor
+deploy/doctor.sh
+curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/doctor.sh | bash
 ```
 
-It checks what the cluster needs and prints one line per check, `OK`,
-`WARN` or `FAIL`, with the command that fixes it. It changes nothing:
-it does not start or stop Docker, colima, containers or services. It
-exits with 1 if a check fails, so it also works in scripts. The
-installer runs it at the end.
+`deploy/install.sh doctor` does the same. It checks what the cluster
+needs and prints one line per check, `OK`, `WARN` or `FAIL`, with the
+command that fixes it. It changes nothing: it does not start or stop
+Docker, colima, containers or services. It exits with 1 if a check
+fails, so it also works in scripts. The installer runs it at the end,
+from the checkout it installed.
+
+It checks one of two layouts and names it on its first line:
+
+| Layout | When | Where it looks |
+|---|---|---|
+| `installer` | Linux: the checkout is `/srv/phoneborg/app`. macOS: the launchd agents run this checkout | Linux: `/srv/phoneborg` (models in `state/models/`, `admin-token`), the systemd services or containers. macOS: `state/models/` in the checkout, `~/.config/phoneborg/admin-token`, the agents |
+| `clone` | any other checkout, as in [QUICKSTART.md](QUICKSTART.md) | `bin/` and `models/` in the clone, `~/.config/phoneborg/admin-token`; the controller started by hand |
+
+The checkout is `PHONEBORG_DIR` if set, else the one the script is in,
+else the current directory if it is a checkout (so the `curl` line works
+from inside a clone), else `/srv/phoneborg/app` on Linux, else
+`~/phoneborg`. `DEV=1` also checks the emulated phones
+([DEV_EMULATION.md](DEV_EMULATION.md)).
 
 | Check | What it looks at |
 |---|---|
@@ -567,15 +593,15 @@ installer runs it at the end.
 | `qemu` | x86-64 only, while llama.cpp is not built: arm64 emulation registered |
 | `code`, `binaries`, `llama` | the checkout, `bin/`, the three arm64 variants in `bin/llama/` |
 | `model`, `token` | the bootstrap model; the admin token, and that only you can read it |
-| services | systemd services (host install), containers (Docker install) or launchd agents (macOS); that pcprov runs with `-admin-token-file`, without which the panel's Devices view stays empty |
+| services | `installer` layout: systemd services (host install), containers (Docker install) or launchd agents (macOS, and whether they start at login); that pcprov runs with `-admin-token-file`, without which the panel's Devices view stays empty |
 | `dev ...`, `binder` | with `DEV=1` or when the emulated phones' containers exist: `phone-low`, `phone-mid`, `controller`, and the binder module |
 | `healthz` | the controller answers on `127.0.0.1:18080` |
 | `phone` | every device `adb devices` lists: `device`, `unauthorized`, `offline` or `no permissions` |
 
 With the Docker install it asks the adb server in the pcprov container,
 never a host one, which would take the phones from the container.
-Elsewhere `adb devices` starts the host's adb server if it is not
-running, as pcprov would.
+Elsewhere it runs `adb devices`; if no adb server was running, it stops
+the one that started again.
 
 ## Docker
 

@@ -4,8 +4,9 @@
 #   deploy/install.sh host     Debian/Ubuntu: systemd services (a PC, a NUC or a VM with USB passthrough)
 #                              macOS: launchd agents for your user, built in the checkout
 #   deploy/install.sh docker   Debian/Ubuntu: the same cluster in Docker containers
-#   deploy/install.sh doctor   any system: what is ready and what blocks, with the fix
-#                              for each; changes nothing, exits 1 if a check fails
+#   deploy/install.sh doctor   runs deploy/doctor.sh: what is ready and what blocks
+#   deploy/install.sh autostart on|off
+#                              macOS: whether the launchd agents start at login
 #
 # Without a checkout:
 #   curl -fsSL https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/install.sh | bash -s -- host
@@ -24,11 +25,13 @@
 #                        or user@host:path for rsync); skips the Docker build
 #   PHONEBORG_DIR=<dir>  macOS: the checkout to use (default: the one this script is in,
 #                        else ~/phoneborg, cloned)
-#   DEV=1                doctor: also check the emulated phones (deploy/docker-compose.yml)
+#   AUTOSTART=0          macOS: the agents run now but do not start at login or restart
+#                        when they stop (switch later: install.sh autostart on|off)
 set -euo pipefail
 
 MODE=${1:-}
 REPO=${REPO:-https://github.com/dzaczek/phoneborg}
+DOCTOR_URL=https://raw.githubusercontent.com/dzaczek/phoneborg/main/deploy/doctor.sh
 GO_VERSION=${GO_VERSION:-1.27.1}
 MODEL=qwen2.5-0.5b-instruct-q4_k_m.gguf
 MODEL_URL=https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/$MODEL
@@ -44,8 +47,19 @@ apt_get() { sudo env DEBIAN_FRONTEND=noninteractive apt-get -q "$@"; }
 
 case $MODE in
 host | docker | doctor) ;;
-*) die "usage: install.sh host|docker|doctor (see the top of this file for settings)" ;;
+autostart) [ "${2:-}" = on ] || [ "${2:-}" = off ] || die "usage: install.sh autostart on|off" ;;
+*) die "usage: install.sh host|docker|doctor|autostart (see the top of this file for settings)" ;;
 esac
+
+# doctor: the doctor.sh next to this script, else the one on GitHub.
+if [ "$MODE" = doctor ]; then
+	src=${BASH_SOURCE[0]:-}
+	if [ -f "$src" ] && [ -f "$(dirname "$src")/doctor.sh" ]; then
+		exec bash "$(dirname "$src")/doctor.sh"
+	fi
+	curl -fsSL "$DOCTOR_URL" | bash
+	exit
+fi
 
 # The system: macos, debian (anything with apt-get) or other.
 ARCH=$(uname -m)
@@ -138,345 +152,16 @@ wait_controller() {
 	echo "controller: ok"
 }
 
-# ---------------------------------------------------------------- doctor
-
-FAILS=0
-DK_SUDO=0
-ok() { printf 'OK    %-20s %s\n' "$1" "$2"; }
-warn() { printf 'WARN  %-20s %s%s\n' "$1" "$2" "${3:+  -> $3}"; }
-fail() {
-	printf 'FAIL  %-20s %s%s\n' "$1" "$2" "${3:+  -> $3}"
-	FAILS=$((FAILS + 1))
-}
-# bad NEEDED NAME DETAIL [FIX]: a FAIL when NEEDED is 1, else a WARN.
-bad() {
-	if [ "$1" = 1 ]; then
-		shift
-		fail "$@"
-	else
-		shift
-		warn "$@"
-	fi
-}
-# by_os MACOS DEBIAN OTHER: the fix for this system.
-by_os() {
-	case $OS in
-	macos) echo "$1" ;;
-	debian) echo "$2" ;;
-	*) echo "$3" ;;
-	esac
-}
-dk() {
-	if [ "$DK_SUDO" = 1 ]; then sudo -n docker "$@"; else docker "$@"; fi
-}
-# container PROJECT SERVICE FORMAT: a compose service's container, by labels.
-container() {
-	dk ps -a --filter "label=com.docker.compose.project=$1" --filter "label=com.docker.compose.service=$2" \
-		--format "$3" 2>/dev/null | head -1
-}
-# plugin_fix NAME: wires a Homebrew docker CLI plugin (macOS), or installs it.
-plugin_fix() {
-	local brew_prefix link
-	[ "$OS" = macos ] || return 0
-	brew_prefix=$(brew --prefix 2>/dev/null || echo /opt/homebrew)
-	link="mkdir -p ~/.docker/cli-plugins && ln -sfn $brew_prefix/lib/docker/cli-plugins/docker-$1 ~/.docker/cli-plugins/docker-$1"
-	if [ -x "$brew_prefix/lib/docker/cli-plugins/docker-$1" ]; then
-		echo "$link"
-	else
-		echo "brew install docker-$1 && $link"
-	fi
-}
-
-doctor() {
-	set +e +o pipefail
-	local kinds="" dev=${DEV:-0} docker_ok=0 need_go=1 need_adb=1 need_build=0 need_docker=0 need_compose=0
-	local gomod want have minor fix st missing s label plist units upfix id out serial state phones=0 su=""
-
-	case $OS in
-	macos) kinds=launchd ;;
-	*)
-		[ ! -e /etc/systemd/system/phoneborg-controller.service ] || kinds="$kinds systemd"
-		[ ! -e "$PB/compose.env" ] || kinds="$kinds docker"
-		;;
-	esac
-	# The Docker install builds and runs everything in containers.
-	if [ "$kinds" = " docker" ]; then
-		need_go=0
-		need_adb=0
-		need_compose=1
-	fi
-	have_llama || need_build=1
-	[ "$OS" = macos ] || PATH=$PATH:/usr/local/go/bin
-
-	if command -v docker >/dev/null; then
-		if docker info >/dev/null 2>&1; then
-			docker_ok=1
-		elif [ "$OS" != macos ] && sudo -n docker info >/dev/null 2>&1; then
-			docker_ok=1
-			DK_SUDO=1
-			su="sudo "
-		fi
-	fi
-	if [ "$docker_ok" = 1 ] && [ -n "$(dk ps -aq --filter label=com.docker.compose.project=phoneborg 2>/dev/null)" ]; then
-		dev=1
-	fi
-	[ "$dev" != 1 ] || need_compose=1
-	[ "$need_build" = 0 ] && [ "$need_compose" = 0 ] || need_docker=1
-
-	echo "PhoneBorg doctor: $APP${kinds:+ (install:$kinds)}"
+# run_doctor: the checks, from the checkout just installed.
+run_doctor() {
 	echo
-
-	case $OS in
-	macos | debian) ok system "$OS_NAME, $ARCH" ;;
-	*) warn system "$OS_NAME, $ARCH: the installer installs packages only on Debian, Ubuntu and macOS" "deploy/install.sh host prints the packages for this system" ;;
-	esac
-
-	# Go, against go.mod.
-	gomod=$(sed -nE 's/^go ([0-9.]+).*/\1/p' "$APP/go.mod" 2>/dev/null)
-	gomod=${gomod:-1.25.0}
-	want=$(echo "$gomod" | cut -d. -f2)
-	have=$(go env GOVERSION 2>/dev/null)
-	minor=$(echo "$have" | sed -nE 's/^go1\.([0-9]+).*/\1/p')
-	case $ARCH in x86_64) s=amd64 ;; *) s=arm64 ;; esac
-	fix=$(by_os "brew install go || brew upgrade go" \
-		"sudo rm -rf /usr/local/go && curl -fsSL https://go.dev/dl/go$GO_VERSION.linux-$s.tar.gz | sudo tar -C /usr/local -xz" \
-		"install Go $gomod or newer: https://go.dev/dl/")
-	if [ -z "$have" ]; then
-		bad $need_go go "not found (go.mod wants $gomod)" "$fix"
-	elif [ "${minor:-0}" -lt "$want" ]; then
-		bad $need_go go "$have is older than go.mod's $gomod" "$fix"
+	if [ -f "$APP/deploy/doctor.sh" ]; then
+		PHONEBORG_DIR=$APP bash "$APP/deploy/doctor.sh" || true
 	else
-		ok go "$have (go.mod: $gomod)"
+		echo "no deploy/doctor.sh in $APP; check with: curl -fsSL $DOCTOR_URL | PHONEBORG_DIR=$APP bash"
 	fi
-
-	if command -v adb >/dev/null; then
-		ok adb "$(adb version 2>/dev/null | sed -n 2p)"
-	else
-		bad $need_adb adb "not found" "$(by_os "brew install --cask android-platform-tools" "sudo apt install adb" \
-			"install android-tools with your package manager")"
-	fi
-
-	# Docker: builds llama.cpp, runs the Docker install and the emulated phones.
-	if ! command -v docker >/dev/null; then
-		bad $need_docker docker "not installed (builds llama.cpp; runs docker mode and the emulated phones)" \
-			"$(by_os "brew install docker colima && colima start --cpu 4 --memory 6" \
-				"deploy/install.sh docker installs it from Docker's repository" \
-				"install Docker Engine with the buildx and compose plugins: https://docs.docker.com/engine/install/")"
-	else
-		if [ "$docker_ok" = 1 ]; then
-			ok docker "daemon $(dk version --format '{{.Server.Version}}' 2>/dev/null) reachable (context $(docker context show 2>/dev/null))"
-			[ "$DK_SUDO" = 0 ] || warn docker-group "Docker works only with sudo for $USER" "sudo usermod -aG docker $USER, then log out and in"
-		elif [ "$OS" = macos ]; then
-			if command -v colima >/dev/null; then fix="colima start"; elif [ -d /Applications/Docker.app ]; then fix="open -a Docker"; else fix="brew install colima && colima start --cpu 4 --memory 6"; fi
-			bad $need_docker docker "daemon not reachable" "$fix"
-		else
-			bad $need_docker docker "daemon not reachable as $USER" "sudo systemctl start docker; then sudo docker info"
-		fi
-		if [ "$OS" = macos ] && command -v colima >/dev/null; then
-			if colima status >/dev/null 2>&1; then
-				ok colima "running"
-			elif [ "$docker_ok" = 1 ]; then
-				ok colima "stopped (Docker runs elsewhere)"
-			else
-				bad $need_docker colima "stopped" "colima start"
-			fi
-		fi
-		if docker buildx version >/dev/null 2>&1; then
-			ok buildx "$(docker buildx version 2>/dev/null | awk '{print $2}')"
-		else
-			if dpkg -s docker.io >/dev/null 2>&1; then fix="sudo apt install docker-buildx (none on Debian 12: sudo apt remove docker.io, then deploy/install.sh uses Docker's repository)"; else fix="sudo apt install docker-buildx-plugin"; fi
-			bad $need_docker buildx "docker buildx: unknown command (make llama-all and image builds need it)" \
-				"$(by_os "$(plugin_fix buildx)" "$fix" "install your distribution's docker-buildx package")"
-		fi
-		if docker compose version >/dev/null 2>&1; then
-			ok compose "$(docker compose version --short 2>/dev/null)"
-		else
-			if ! dpkg -s docker.io >/dev/null 2>&1; then
-				fix="sudo apt install docker-compose-plugin"
-			else
-				case $OS_ID in
-				ubuntu*) fix="sudo apt install docker-compose-v2" ;;
-				*) fix="sudo apt install docker-compose (v2 on Debian 13)" ;;
-				esac
-			fi
-			bad $need_compose compose "docker compose: unknown command (docker mode and the emulated phones need it)" \
-				"$(by_os "$(plugin_fix compose)" "$fix" "install your distribution's docker-compose package (v2)")"
-		fi
-		if [ "$OS" = macos ] && grep -qs '"credsStore": *"osxkeychain"' "$HOME/.docker/config.json" &&
-			! command -v docker-credential-osxkeychain >/dev/null; then
-			warn docker-creds "$HOME/.docker/config.json uses osxkeychain, which is not installed: image pulls fail" \
-				"brew install docker-credential-helper (or remove the credsStore line)"
-		fi
-		# The phones are arm64: an x86-64 host builds under QEMU.
-		if [ "$need_build" = 1 ] && [ "$ARCH" = x86_64 ]; then
-			fix="${su}docker run --privileged --rm tonistiigi/binfmt --install arm64"
-			if [ "$OS" != macos ]; then
-				if [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then ok qemu "arm64 emulation registered"; else fail qemu "no arm64 emulation: make llama-all fails with exec format error" "$fix"; fi
-			elif colima status >/dev/null 2>&1; then
-				if colima ssh -- test -e /proc/sys/fs/binfmt_misc/qemu-aarch64 2>/dev/null; then ok qemu "arm64 emulation registered in colima"; else fail qemu "no arm64 emulation in colima: make llama-all fails" "$fix"; fi
-			fi
-		fi
-	fi
-
-	# Files.
-	if [ -f "$APP/go.mod" ]; then
-		ok code "$APP"
-	else
-		fail code "no checkout at $APP" "deploy/install.sh host"
-	fi
-	if [ "$kinds" != " docker" ]; then
-		missing=
-		for s in controller pcprov pbctl node-agent-android-arm64; do
-			[ -x "$APP/bin/$s" ] || missing="$missing $s"
-		done
-		if [ -z "$missing" ]; then ok binaries "bin/controller, pcprov, pbctl, node-agent-android-arm64"; else fail binaries "missing in $APP/bin:$missing" "make -C $APP agent pcprov controller pbctl"; fi
-	fi
-	missing=
-	for s in $LLAMA_VARIANTS; do
-		[ -x "$APP/bin/llama/$s/llama-server" ] || missing="$missing $s"
-	done
-	if [ -n "$missing" ]; then
-		fail llama "missing in bin/llama:$missing" "${su}make -C $APP llama-all (or LLAMA_FROM=<dir|user@host:path> deploy/install.sh host)"
-	elif command -v file >/dev/null && ! file -L "$APP/bin/llama/armv8-a/llama-server" | grep -q aarch64; then
-		fail llama "bin/llama is not arm64" "rm -rf $APP/bin/llama && ${su}make -C $APP llama-all"
-	else
-		ok llama "3 arm64 variants in bin/llama"
-	fi
-	if [ -s "$MODELS/$MODEL" ]; then
-		ok model "$MODELS/$MODEL ($(du -h "$MODELS/$MODEL" | cut -f1))"
-	else
-		fail model "no bootstrap model in $MODELS" "mkdir -p $MODELS && curl -fL -o $MODELS/$MODEL $MODEL_URL"
-	fi
-	# shellcheck disable=SC2012 # the mode bits, portable to macOS
-	if [ ! -s "$TOKEN" ]; then
-		fail token "no admin token at $TOKEN" "mkdir -p $(dirname "$TOKEN") && (umask 077; openssl rand -hex 32 > $TOKEN)"
-	elif [ "$(ls -l "$TOKEN" | cut -c5-10)" != "------" ]; then
-		warn token "$TOKEN is readable by others" "chmod 600 $TOKEN"
-	else
-		ok token "$TOKEN"
-	fi
-
-	# Services.
-	case $kinds in
-	*launchd*)
-		for s in controller pcprov; do
-			label=phoneborg.$s
-			plist=$AGENTS/$label.plist
-			if [ ! -e "$plist" ]; then
-				warn "$s" "no launchd agent (fine if you start it by hand)" "deploy/install.sh host"
-				continue
-			fi
-			st=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | awk '$1 == "state" {print $3; exit}')
-			case $st in
-			running) ok "$s" "launchd agent running" ;;
-			"") fail "$s" "launchd agent not loaded" "launchctl bootstrap gui/$(id -u) $plist" ;;
-			*) fail "$s" "launchd agent $st" "launchctl kickstart -k gui/$(id -u)/$label; tail -50 $LOGS/$s.log" ;;
-			esac
-		done
-		plist=$AGENTS/phoneborg.pcprov.plist
-		[ ! -e "$plist" ] || grep -q admin-token-file "$plist" ||
-			warn pcprov "runs without -admin-token-file: the panel's Devices view stays empty" "add it to $plist, then launchctl bootout gui/$(id -u)/phoneborg.pcprov; launchctl bootstrap gui/$(id -u) $plist"
-		;;
-	esac
-	case $kinds in
-	*systemd*)
-		units="phoneborg-controller phoneborg-pcprov"
-		[ ! -e /etc/systemd/system/grafana-server.service.d/phoneborg.conf ] || units="$units prometheus grafana-server"
-		for s in $units; do
-			st=$(systemctl is-active "$s" 2>/dev/null)
-			if [ "$st" = active ]; then ok "$s" "systemd service active"; else fail "$s" "systemd service ${st:-unknown}" "sudo systemctl restart $s; journalctl -u $s -n 50"; fi
-		done
-		grep -q -- -admin-token-file /etc/systemd/system/phoneborg-pcprov.service 2>/dev/null ||
-			warn pcprov "runs without -admin-token-file: the panel's Devices view stays empty" "add -admin-token-file $TOKEN to ExecStart in /etc/systemd/system/phoneborg-pcprov.service, then sudo systemctl daemon-reload && sudo systemctl restart phoneborg-pcprov"
-		;;
-	esac
-	case $kinds in
-	*docker*)
-		upfix="sudo ${COMPOSE[*]} up -d"
-		units="controller pcprov"
-		! grep -qs '^COMPOSE_PROFILES=monitoring' "$PB/compose.env" || units="$units prometheus grafana"
-		for s in $units; do
-			[ "$docker_ok" = 1 ] || {
-				fail "$s" "cannot ask Docker for the container" "see the docker line above"
-				continue
-			}
-			st=$(container phoneborg-linux "$s" '{{.State}}')
-			case $st in
-			running) ok "$s" "container running" ;;
-			"") fail "$s" "no container" "$upfix" ;;
-			*) fail "$s" "container $st" "$upfix; sudo ${COMPOSE[*]} logs $s" ;;
-			esac
-		done
-		;;
-	esac
-	if [ "$dev" = 1 ]; then
-		for s in phone-low phone-mid controller; do
-			st=$([ "$docker_ok" = 1 ] && container phoneborg "$s" '{{.State}}')
-			if [ "$st" = running ]; then ok "dev $s" "container running"; else fail "dev $s" "container ${st:-missing}" "make -C $APP cluster-up"; fi
-		done
-		if [ "$OS" = macos ]; then
-			if colima status >/dev/null 2>&1; then
-				if colima ssh -- grep -qw binder_linux /proc/modules 2>/dev/null; then ok binder "binder_linux loaded in colima"; else fail binder "no binder module in colima: redroid cannot boot" "sh $APP/deploy/colima-binder.sh"; fi
-			fi
-		elif grep -qw binder_linux /proc/modules 2>/dev/null || grep -qw binder /proc/filesystems 2>/dev/null; then
-			ok binder "binder available"
-		else
-			fail binder "no binder module: redroid cannot boot" "sudo modprobe binder_linux devices=binder,hwbinder,vndbinder"
-		fi
-	fi
-
-	# Running.
-	if curl -fsS -m 3 -o /dev/null http://127.0.0.1:18080/healthz 2>/dev/null; then
-		ok healthz "controller answers on http://127.0.0.1:18080"
-	else
-		case $kinds in
-		*launchd*) fix="tail -50 $LOGS/controller.log" && [ -e "$AGENTS/phoneborg.controller.plist" ] || fix="deploy/install.sh host" ;;
-		*systemd*) fix="journalctl -u phoneborg-controller -n 50" ;;
-		*docker*) fix="sudo ${COMPOSE[*]} logs controller" ;;
-		*) fix="deploy/install.sh host" ;;
-		esac
-		fail healthz "no controller on http://127.0.0.1:18080" "$fix"
-	fi
-
-	# Phones, from the adb server pcprov uses. With the Docker install that
-	# is the container's: a host adb server would take the phones from it.
-	out=
-	case $kinds in
-	*docker*)
-		id=$([ "$docker_ok" = 1 ] && container phoneborg-linux pcprov '{{if eq .State "running"}}{{.ID}}{{end}}')
-		if [ -n "$id" ]; then out=$(dk exec "$id" adb devices 2>/dev/null); else warn phones "pcprov container not running: not asking adb"; fi
-		;;
-	*) command -v adb >/dev/null && out=$(adb devices 2>/dev/null) ;;
-	esac
-	while IFS=$'\t' read -r serial state; do
-		[ -n "$state" ] || continue
-		phones=$((phones + 1))
-		case $state in
-		device) ok phone "$serial ready" ;;
-		unauthorized) warn phone "$serial unauthorized" "unlock it, tap Allow and tick Always allow (no prompt: revoke USB debugging authorisations, replug)" ;;
-		offline) warn phone "$serial offline" "replug it; check the cable" ;;
-		no\ permissions*) fail phone "$serial: no permissions (USB access)" "$(by_os "" "log out and in for the plugdev group, then " "add a udev rule for the phone, then ")adb kill-server and replug" ;;
-		*) warn phone "$serial $state" "boot it into Android" ;;
-		esac
-	done <<<"$(echo "$out" | sed 1d)"
-	if [ "$phones" = 0 ] && { command -v adb >/dev/null || [ -n "$out" ]; }; then
-		warn phone "no phones seen by adb" "plug one in with USB debugging on (charge-only cables do not work)"
-	fi
-
-	echo
-	if [ "$FAILS" -gt 0 ]; then
-		echo "$FAILS check(s) failed: fix them from the top, then run doctor again."
-		return 1
-	fi
-	echo "Nothing blocks."
 }
 
-if [ "$MODE" = doctor ]; then
-	doctor
-	exit
-fi
-
-# ---------------------------------------------------------------- install
 
 [ "$(id -u)" -ne 0 ] || die "run it as the normal user that owns the phones' adb key, not as root"
 
@@ -499,7 +184,7 @@ from https://go.dev/dl/ if your distribution's is older):
 Then follow docs/INSTALL.md from step 3: the service files in deploy/host/
 and deploy/docker-compose.linux.yml work on any systemd distribution. Without
 a plugdev group, give the service user USB access to the phones with a udev
-rule. Check what is ready at any point with: deploy/install.sh doctor
+rule. Check what is ready at any point with: deploy/doctor.sh
 EOF
 	exit 1
 }
@@ -509,6 +194,7 @@ EOF
 install_macos() {
 	local brew_prefix minor s
 	[ "$MODE" = host ] || die "docker mode needs Linux: Docker on macOS cannot pass USB phones to containers; use: install.sh host"
+	case ${AUTOSTART:-1} in 0 | 1) ;; *) die "AUTOSTART is 0 or 1" ;; esac
 	# shellcheck disable=SC2016 # the command is printed, not run
 	command -v brew >/dev/null ||
 		die 'needs Homebrew (https://brew.sh): /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)", then run this again'
@@ -575,16 +261,20 @@ install_macos() {
 	mkdir -p "$MODELS" "$(dirname "$TOKEN")" "$LOGS" "$AGENTS"
 	get_model_and_token
 
-	step "launchd agents (start at login, restart if they stop)"
+	step "launchd agents"
 	write_agent controller "$APP/bin/controller" -listen :18080 -ollama-listen :11434 -upstream-timeout 600s \
 		-admin-token-file "$TOKEN" -state-dir "$STATE" -firmware-check -gateway-access local -trusted-cidrs "$TRUSTED"
 	write_agent pcprov "$APP/bin/pcprov" watch -model "$MODELS/$MODEL" -agent-args "-ctx-size 16384" \
 		-admin-token-file "$TOKEN" -adb "$(command -v adb)"
+	# Kept plists get AUTOSTART only when it is given.
+	[ -z "${AUTOSTART:-}" ] || set_autostart "$AUTOSTART"
 	for s in controller pcprov; do
 		if launchctl print "gui/$(id -u)/phoneborg.$s" >/dev/null 2>&1; then
 			launchctl kickstart -k "gui/$(id -u)/phoneborg.$s"
 		else
 			launchctl bootstrap "gui/$(id -u)" "$AGENTS/phoneborg.$s.plist"
+			# Without RunAtLoad, loading does not start it.
+			[ "${AUTOSTART:-1}" = 1 ] || launchctl kickstart "gui/$(id -u)/phoneborg.$s"
 		fi
 	done
 
@@ -613,12 +303,13 @@ EOF
 # write_agent NAME ARGS...: ~/Library/LaunchAgents/phoneborg.NAME.plist,
 # unless it exists (your edits are kept).
 write_agent() {
-	local name=$1 f=$AGENTS/phoneborg.$1.plist a
+	local name=$1 f=$AGENTS/phoneborg.$1.plist a at=true
 	shift
 	if [ -e "$f" ]; then
 		echo "kept $f"
 		return
 	fi
+	[ "${AUTOSTART:-1}" = 1 ] || at=false
 	{
 		cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -637,8 +328,8 @@ EOF
 	<key>WorkingDirectory</key><string>$APP</string>
 	<key>EnvironmentVariables</key>
 	<dict><key>PATH</key><string>$(brew --prefix)/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
-	<key>RunAtLoad</key><true/>
-	<key>KeepAlive</key><true/>
+	<key>RunAtLoad</key><$at/>
+	<key>KeepAlive</key><$at/>
 	<key>ThrottleInterval</key><integer>5</integer>
 	<key>StandardOutPath</key><string>$LOGS/$name.log</string>
 	<key>StandardErrorPath</key><string>$LOGS/$name.log</string>
@@ -650,11 +341,42 @@ EOF
 	echo "wrote $f"
 }
 
+# set_autostart 1|0: whether the agents start at login and restart when
+# they stop. launchd reads a plist when it loads it: a loaded agent is
+# reloaded, and keeps running.
+set_autostart() {
+	local b=false s f svc
+	[ "$1" != 1 ] || b=true
+	for s in controller pcprov; do
+		f=$AGENTS/phoneborg.$s.plist
+		svc=gui/$(id -u)/phoneborg.$s
+		[ -e "$f" ] || die "no $f: install first with install.sh host"
+		[ "$(plutil -extract RunAtLoad raw -o - "$f" 2>/dev/null)" != $b ] ||
+			[ "$(plutil -extract KeepAlive raw -o - "$f" 2>/dev/null)" != $b ] || continue
+		plutil -replace RunAtLoad -bool $b "$f"
+		plutil -replace KeepAlive -bool $b "$f"
+		launchctl print "$svc" >/dev/null 2>&1 || continue
+		launchctl bootout "$svc"
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			launchctl print "$svc" >/dev/null 2>&1 || break
+			sleep 1
+		done
+		launchctl bootstrap "gui/$(id -u)" "$f"
+		launchctl kickstart "$svc"
+	done
+}
+
+if [ "$MODE" = autostart ]; then
+	[ "$OS" = macos ] || die "autostart is for the macOS agents; on Linux: sudo systemctl enable|disable phoneborg-controller phoneborg-pcprov"
+	if [ "$2" = on ]; then set_autostart 1; else set_autostart 0; fi
+	echo "phoneborg.controller and phoneborg.pcprov: start at login $2"
+	exit
+fi
+
 case $OS in
 macos)
 	install_macos
-	echo
-	doctor || true
+	run_doctor
 	exit
 	;;
 other) other_help ;;
@@ -872,5 +594,4 @@ if [ -n "$RELOGIN" ]; then
 	echo
 	echo "Log out and in once: you were added to the plugdev or docker group."
 fi
-echo
-doctor || true
+run_doctor
