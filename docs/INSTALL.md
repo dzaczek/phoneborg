@@ -511,7 +511,9 @@ missing. Then it:
   picks another;
 - builds llama.cpp with Docker, unless `bin/llama` is there or
   `LLAMA_FROM` is set. It uses the Docker that runs (Docker Desktop or
-  colima), starts colima if it is stopped, or installs colima. Homebrew's
+  colima), starts colima if it is stopped, or installs colima (with
+  podman installed but not reachable by `docker`, it stops instead and
+  prints how to point `docker` at podman). Homebrew's
   `docker-buildx` and `docker-compose` are not found by the `docker` CLI
   on their own: it links them into `~/.docker/cli-plugins/`, and installs
   `docker-credential-helper` if `~/.docker/config.json` asks for
@@ -526,6 +528,18 @@ missing. Then it:
   but not after the next login, and are not restarted). Logs are in
   `~/Library/Logs/phoneborg/`. There is no Grafana and no `docker` mode
   on macOS: Docker on a Mac cannot pass USB phones to containers.
+
+Nothing it does on a Mac asks for a password, so it also runs over ssh
+without a terminal. `brew install` runs Homebrew's own auto-update and,
+now and then, `brew cleanup`; to skip both, put
+`HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1` before `bash`.
+
+The controller listens on all interfaces: `:18080` (panel and API) and
+`:11434` (the Ollama-compatible API), so the panel is reachable from the
+LAN; the API asks networks outside `LAN` for an API key. With the macOS
+firewall on, macOS may ask once, on the Mac's screen, whether
+`controller` may accept incoming connections (it is not signed with a
+Developer ID); connections from the Mac itself work either way.
 
 To change later whether the agents start at login, without reinstalling:
 

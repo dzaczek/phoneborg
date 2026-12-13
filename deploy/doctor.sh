@@ -248,7 +248,8 @@ doctor() {
 				warn docker-group "Docker works only with sudo for $USER" "sudo usermod -aG docker $USER, then log out and in"
 			fi
 		elif [ "$OS" = macos ]; then
-			if command -v colima >/dev/null; then fix="colima start"; elif [ -d /Applications/Docker.app ]; then fix="open -a Docker"; else fix="brew install colima && colima start --cpu 4 --memory 6"; fi
+			# shellcheck disable=SC2016 # expands where the fix is pasted
+			if command -v colima >/dev/null; then fix="colima start"; elif [ -d /Applications/Docker.app ]; then fix="open -a Docker"; elif command -v podman >/dev/null; then fix='podman machine start; export DOCKER_HOST=unix://$(podman machine inspect --format "{{.ConnectionInfo.PodmanSocket.Path}}")'; else fix="brew install colima && colima start --cpu 4 --memory 6"; fi
 			bad $need_docker docker "daemon not reachable" "$fix"
 		else
 			bad $need_docker docker "daemon not reachable as $USER" "sudo systemctl start docker; then sudo docker info"
@@ -355,9 +356,9 @@ doctor() {
 			if [ "$(plutil -extract RunAtLoad raw -o - "$plist" 2>/dev/null)" = true ]; then
 				at="starts at login"
 			else
-				at="not at login: deploy/install.sh autostart on to change"
+				at="not at login: $APP/deploy/install.sh autostart on to change"
 			fi
-			st=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | awk '$1 == "state" {print $3; exit}')
+			st=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | awk '$1 == "state" {sub(/^[^=]*= /, ""); print; exit}')
 			case $st in
 			running) ok "$s" "launchd agent running ($at)" ;;
 			"") fail "$s" "launchd agent not loaded" "launchctl bootstrap gui/$(id -u) $plist" ;;

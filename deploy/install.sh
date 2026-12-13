@@ -148,7 +148,7 @@ get_model_and_token() {
 wait_controller() {
 	step "Check"
 	for _ in $(seq 30); do
-		curl -fsS -o /dev/null http://127.0.0.1:18080/healthz && break
+		curl -fsS -o /dev/null http://127.0.0.1:18080/healthz 2>/dev/null && break
 		sleep 2
 	done
 	curl -fsS -o /dev/null http://127.0.0.1:18080/healthz || die "the controller does not answer on :18080; $1"
@@ -234,6 +234,10 @@ install_macos() {
 				colima start
 			elif [ -d /Applications/Docker.app ]; then
 				die "Docker Desktop is not running: open -a Docker, wait until it is up, then run this again"
+			elif command -v podman >/dev/null; then
+				# Not colima next to podman: a second VM would take its memory.
+				# shellcheck disable=SC2016 # the command is printed, not run
+				die 'docker does not reach podman: podman machine start; export DOCKER_HOST=unix://$(podman machine inspect --format "{{.ConnectionInfo.PodmanSocket.Path}}"), then run this again (or skip the build with LLAMA_FROM)'
 			else
 				brew install colima
 				colima start --cpu 4 --memory 6 --disk 40
